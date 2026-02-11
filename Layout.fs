@@ -1,0 +1,1066 @@
+/// Layout engine
+namespace Typeset.Layout
+
+open Typeset
+open Typeset.Boxes
+open Typeset.Shaping
+open Typeset.Breaking
+open Typeset.Styles
+open Typeset.Pages
+open Typeset.Document
+
+/// Layout context
+type LayoutContext = {
+    Shaper: IShaper
+    Stylesheet: StyleSheet
+    ContentWidth: float<pt>
+    LineBreakParams: LineBreakParams
+    /// Optional hyphenation function
+    Hyphenate: TextToItems.HyphenationFn option
+    /// Hanging punctuation configuration
+    HangingPunctuation: BuildLines.HangingPunctuationConfig
+    /// Images with intrinsic dimensions
+    Images: Map<string, ImageInfo>
+}
+
+module LayoutContext =
+    let create (shaper: IShaper) (doc: Document) : LayoutContext =
+        let geometry = doc.PageTemplate.Geometry
+        let contentWidth = PageSize.contentWidth geometry
+        {
+            Shaper = shaper
+            Stylesheet = doc.Stylesheet
+            ContentWidth = contentWidth
+            LineBreakParams = { LineBreakParams.defaults with LineWidth = contentWidth }
+            Hyphenate = None
+            HangingPunctuation = BuildLines.HangingPunctuationConfig.disabled
+            Images = Map.empty
+        }
+
+    let withWidth width ctx =
+        { ctx with ContentWidth = width; LineBreakParams = { ctx.LineBreakParams with LineWidth = width } }
+
+    let withHyphenation hyphenate ctx =
+        { ctx with Hyphenate = Some hyphenate }
+
+    let withHangingPunctuation config ctx =
+        { ctx with HangingPunctuation = config }
+
+    let enableHangingPunctuation ctx =
+        { ctx with HangingPunctuation = BuildLines.HangingPunctuationConfig.defaults }
+
+    let withImages images ctx =
+        { ctx with Images = images }
+
+/// Layout functions
+module Layout =
+    /// Convert Document.SpanStyle to Boxes.InlineStyle
+    let private toInlineStyle (spanStyle: SpanStyle) : InlineStyle =
+        let decoration =
+            match spanStyle.Decoration with
+            | TextDecoration.NoDecoration -> InlineDecoration.NoDecoration
+            | TextDecoration.Underline -> InlineDecoration.Underline
+            | TextDecoration.Strikethrough -> InlineDecoration.Strikethrough
+            | TextDecoration.UnderlineStrikethrough -> InlineDecoration.UnderlineStrikethrough
+        let baseline =
+            match spanStyle.Baseline with
+            | BaselineShift.Normal -> InlineBaseline.NormalBaseline
+            | BaselineShift.Superscript -> InlineBaseline.SuperscriptBaseline
+            | BaselineShift.Subscript -> InlineBaseline.SubscriptBaseline
+        {
+            Color = spanStyle.Color
+            Background = spanStyle.Background
+            Decoration = decoration
+            Baseline = baseline
+        }
+
+    /// Convert a text span to HItems with appropriate font
+    let private spanToHItems (shaper: IShaper) (baseFont: string) (fontSize: float<pt>) (hyphenate: TextToItems.HyphenationFn option) (span: TextSpan) : HItem list =
+        match span with
+        | TextSpan.Plain s ->
+            if System.String.IsNullOrWhiteSpace s then []
+            else
+                match hyphenate with
+                | Some h -> TextToItems.textToHItemsWithHyphenation shaper baseFont fontSize (Some h) s
+                | None -> TextToItems.textToHItems shaper baseFont fontSize s
+
+        | TextSpan.Bold s ->
+            let fontName = baseFont + "-Bold"
+            if System.String.IsNullOrWhiteSpace s then []
+            else
+                match hyphenate with
+                | Some h -> TextToItems.textToHItemsWithHyphenation shaper fontName fontSize (Some h) s
+                | None -> TextToItems.textToHItems shaper fontName fontSize s
+
+        | TextSpan.Italic s ->
+            let fontName = baseFont + "-Oblique"
+            if System.String.IsNullOrWhiteSpace s then []
+            else
+                match hyphenate with
+                | Some h -> TextToItems.textToHItemsWithHyphenation shaper fontName fontSize (Some h) s
+                | None -> TextToItems.textToHItems shaper fontName fontSize s
+
+        | TextSpan.BoldItalic s ->
+            let fontName = baseFont + "-BoldOblique"
+            if System.String.IsNullOrWhiteSpace s then []
+            else
+                match hyphenate with
+                | Some h -> TextToItems.textToHItemsWithHyphenation shaper fontName fontSize (Some h) s
+                | None -> TextToItems.textToHItems shaper fontName fontSize s
+
+        | TextSpan.Styled (style, s) ->
+            if System.String.IsNullOrWhiteSpace s then []
+            else
+                match hyphenate with
+                | Some h -> TextToItems.textToHItemsWithHyphenation shaper style.FontName style.FontSize (Some h) s
+                | None -> TextToItems.textToHItems shaper style.FontName style.FontSize s
+
+        | TextSpan.Span (spanStyle, s) ->
+            if System.String.IsNullOrWhiteSpace s then
+                // Return space glue for whitespace-only spans
+                if s.Length > 0 then
+                    let metrics = shaper.GetMetrics baseFont fontSize
+                    [HItemGlue (Build.spaceGlue metrics)]
+                else []
+            else
+                // Determine font based on bold/italic flags
+                let fontName =
+                    match spanStyle.Bold, spanStyle.Italic with
+                    | true, true -> baseFont + "-BoldOblique"
+                    | true, false -> baseFont + "-Bold"
+                    | false, true -> baseFont + "-Oblique"
+                    | false, false -> baseFont
+
+                // Adjust font size for super/subscript
+                let effectiveFontSize =
+                    match spanStyle.Baseline with
+                    | BaselineShift.Superscript | BaselineShift.Subscript -> fontSize * 0.7
+                    | BaselineShift.Normal -> fontSize
+
+                // Check for leading/trailing whitespace
+                let startsWithSpace = s.Length > 0 && System.Char.IsWhiteSpace(s.[0])
+                let endsWithSpace = s.Length > 0 && System.Char.IsWhiteSpace(s.[s.Length - 1])
+
+                // Trim spaces from the text to be shaped (they'll become glue)
+                let trimmedText = s.Trim()
+
+                if trimmedText.Length = 0 then
+                    // Text was all whitespace
+                    let metrics = shaper.GetMetrics baseFont fontSize
+                    [HItemGlue (Build.spaceGlue metrics)]
+                else
+                    // Shape the trimmed text
+                    let run = shaper.Shape trimmedText fontName effectiveFontSize
+
+                    // Convert to InlineStyle and create styled box
+                    let inlineStyle = toInlineStyle spanStyle
+                    let styledBox = HItemBox (Box.styledText inlineStyle run)
+
+                    // Add leading/trailing space glue as needed
+                    let metrics = shaper.GetMetrics baseFont fontSize
+                    let space = Build.spaceGlue metrics
+                    let withLeading = if startsWithSpace then [HItemGlue space; styledBox] else [styledBox]
+                    let withTrailing = if endsWithSpace then withLeading @ [HItemGlue space] else withLeading
+                    withTrailing
+
+    /// Get text content from a span
+    let private spanText (span: TextSpan) : string =
+        match span with
+        | TextSpan.Plain s -> s
+        | TextSpan.Bold s -> s
+        | TextSpan.Italic s -> s
+        | TextSpan.BoldItalic s -> s
+        | TextSpan.Styled (_, s) -> s
+        | TextSpan.Span (_, s) -> s
+
+    /// Check if a span has baseline shift (super/subscript)
+    let private hasBaselineShift (span: TextSpan) : bool =
+        match span with
+        | TextSpan.Span (style, _) ->
+            match style.Baseline with
+            | BaselineShift.Superscript | BaselineShift.Subscript -> true
+            | BaselineShift.Normal -> false
+        | _ -> false
+
+    /// Check if we should add space between two spans
+    let private needsSpaceBetween (prevSpan: TextSpan) (currSpan: TextSpan) : bool =
+        // Never add space around subscript/superscript
+        if hasBaselineShift prevSpan || hasBaselineShift currSpan then false
+        else
+            let prevText = spanText prevSpan
+            let currText = spanText currSpan
+            if prevText.Length = 0 || currText.Length = 0 then false
+            else
+                let lastChar = prevText.[prevText.Length - 1]
+                let firstChar = currText.[0]
+                // Don't add space if previous ends with space/punctuation or current starts with space/punctuation
+                let isSpaceOrPunct c = System.Char.IsWhiteSpace c || System.Char.IsPunctuation c
+                not (isSpaceOrPunct lastChar) && not (isSpaceOrPunct firstChar)
+
+    /// Convert rich text (list of spans) to HItems
+    let private richTextToHItems (shaper: IShaper) (baseFont: string) (fontSize: float<pt>) (hyphenate: TextToItems.HyphenationFn option) (spans: RichText) : HItem list =
+        let metrics = shaper.GetMetrics baseFont fontSize
+        let space = Build.spaceGlue metrics
+
+        spans
+        |> List.mapi (fun i span ->
+            let items = spanToHItems shaper baseFont fontSize hyphenate span
+            // Add space between spans only when needed
+            if i = 0 || items.IsEmpty then items
+            else
+                let prevSpan = spans.[i - 1]
+                if needsSpaceBetween prevSpan span then
+                    [HItemGlue space] @ items
+                else
+                    items)
+        |> List.concat
+
+    let layoutParagraph (ctx: LayoutContext) (style: ParagraphStyle) (text: string) : VItem list =
+        if System.String.IsNullOrWhiteSpace text then []
+        else
+            let textStyle = style.Text
+            let effectiveWidth = ctx.ContentWidth - style.LeftIndent - style.RightIndent
+
+            let items =
+                match ctx.Hyphenate with
+                | Some hyphenate ->
+                    TextToItems.paragraphToHItemsWithHyphenation ctx.Shaper textStyle.FontName textStyle.FontSize hyphenate text
+                | None ->
+                    TextToItems.paragraphToHItems ctx.Shaper textStyle.FontName textStyle.FontSize text
+
+            let items =
+                if style.FirstLineIndent > 0.0<pt> then TextToItems.withIndent style.FirstLineIndent items
+                else items
+
+            let items =
+                match style.Alignment with
+                | Justified -> items
+                | RaggedRight -> TextToItems.withRaggedRight items
+                | RaggedLeft -> TextToItems.withRaggedLeft items
+                | Centered -> TextToItems.withCentered items
+
+            let breakParams = { ctx.LineBreakParams with LineWidth = effectiveWidth; Alignment = style.Alignment }
+            let result = KnuthPlass.breakParagraph breakParams items
+            let lineBoxes = BuildLines.buildLinesWithHanging ctx.HangingPunctuation effectiveWidth result
+
+            let lineBoxes =
+                if style.LeftIndent > 0.0<pt> then
+                    lineBoxes |> List.map (fun box ->
+                        match box with
+                        | Box.HBox (items, w, h, d) ->
+                            Box.HBox (HItemBox (Box.Kern style.LeftIndent) :: items, w + style.LeftIndent, h, d)
+                        | other -> other)
+                else lineBoxes
+
+            let mutable result = []
+            if style.SpaceBefore > 0.0<pt> then
+                result <- VItemGlue (Glue.fixedWidth style.SpaceBefore) :: result
+
+            for box in lineBoxes do
+                result <- VItemBox box :: result
+
+            if style.SpaceAfter > 0.0<pt> then
+                result <- VItemGlue (Glue.fixedWidth style.SpaceAfter) :: result
+
+            if style.KeepWithNext then
+                result <- VItemPenalty Penalty.infinity :: result
+
+            List.rev result
+
+    /// Layout a rich text paragraph (with bold, italic, etc.)
+    let layoutRichParagraph (ctx: LayoutContext) (style: ParagraphStyle) (spans: RichText) : VItem list =
+        if spans.IsEmpty then []
+        else
+            let textStyle = style.Text
+            let effectiveWidth = ctx.ContentWidth - style.LeftIndent - style.RightIndent
+
+            let items = richTextToHItems ctx.Shaper textStyle.FontName textStyle.FontSize ctx.Hyphenate spans
+
+            let items =
+                if style.FirstLineIndent > 0.0<pt> then TextToItems.withIndent style.FirstLineIndent items
+                else items
+
+            let items =
+                match style.Alignment with
+                | Justified -> items
+                | RaggedRight -> TextToItems.withRaggedRight items
+                | RaggedLeft -> TextToItems.withRaggedLeft items
+                | Centered -> TextToItems.withCentered items
+
+            let breakParams = { ctx.LineBreakParams with LineWidth = effectiveWidth; Alignment = style.Alignment }
+            let result = KnuthPlass.breakParagraph breakParams items
+            let lineBoxes = BuildLines.buildLinesWithHanging ctx.HangingPunctuation effectiveWidth result
+
+            let lineBoxes =
+                if style.LeftIndent > 0.0<pt> then
+                    lineBoxes |> List.map (fun box ->
+                        match box with
+                        | Box.HBox (items, w, h, d) ->
+                            Box.HBox (HItemBox (Box.Kern style.LeftIndent) :: items, w + style.LeftIndent, h, d)
+                        | other -> other)
+                else lineBoxes
+
+            let mutable result = []
+            if style.SpaceBefore > 0.0<pt> then
+                result <- VItemGlue (Glue.fixedWidth style.SpaceBefore) :: result
+
+            for box in lineBoxes do
+                result <- VItemBox box :: result
+
+            if style.SpaceAfter > 0.0<pt> then
+                result <- VItemGlue (Glue.fixedWidth style.SpaceAfter) :: result
+
+            if style.KeepWithNext then
+                result <- VItemPenalty Penalty.infinity :: result
+
+            List.rev result
+
+    let layoutHeading (ctx: LayoutContext) (level: int) (text: string) : VItem list =
+        let style =
+            match level with
+            | 1 -> ctx.Stylesheet.Heading1
+            | 2 -> ctx.Stylesheet.Heading2
+            | _ -> ctx.Stylesheet.Heading3
+        layoutParagraph ctx style text
+
+    let rec layoutElement (ctx: LayoutContext) (element: Element) : VItem list =
+        match element with
+        | Paragraph (text, styleOverride) ->
+            let style = styleOverride |> Option.defaultValue ctx.Stylesheet.Body
+            layoutParagraph ctx style text
+
+        | RichParagraph (spans, styleOverride) ->
+            let style = styleOverride |> Option.defaultValue ctx.Stylesheet.Body
+            layoutRichParagraph ctx style spans
+
+        | Heading (level, text) ->
+            layoutHeading ctx level text
+
+        | BulletList (items, styleOverride) ->
+            let listStyle = styleOverride |> Option.defaultValue ctx.Stylesheet.ListBullet
+            let textStyle = listStyle.Text
+            let bulletWidth = listStyle.BulletWidth
+            let indent = listStyle.IndentPerLevel
+            let itemWidth = ctx.ContentWidth - indent
+
+            items |> List.collect (function
+                | SimpleItem text ->
+                    // Shape bullet and text
+                    let bulletRun = ctx.Shaper.Shape listStyle.BulletText textStyle.FontName textStyle.FontSize
+                    let bulletBox = Box.text bulletRun
+
+                    // Layout the text as a paragraph within reduced width
+                    let textItems = TextToItems.paragraphToHItems ctx.Shaper textStyle.FontName textStyle.FontSize text
+                    let textItems = TextToItems.withRaggedRight textItems
+                    let breakParams = { ctx.LineBreakParams with LineWidth = itemWidth - bulletWidth }
+                    let result = KnuthPlass.breakParagraph breakParams textItems
+                    let lineBoxes = BuildLines.buildLines (itemWidth - bulletWidth) result
+
+                    // Build list item: indent + bullet + text lines
+                    let lineItems =
+                        lineBoxes |> List.mapi (fun lineIdx lineBox ->
+                            let hItems =
+                                if lineIdx = 0 then
+                                    // First line: indent + bullet + text
+                                    [ HItemBox (Box.Kern indent)
+                                      HItemBox bulletBox
+                                      HItemBox (Box.Kern (bulletWidth - Box.width bulletBox))
+                                      HItemBox lineBox ]
+                                else
+                                    // Continuation: indent + bullet width space + text
+                                    [ HItemBox (Box.Kern (indent + bulletWidth))
+                                      HItemBox lineBox ]
+                            let width = hItems |> List.sumBy HItem.width
+                            let height = hItems |> List.map HItem.height |> List.fold max 0.0<pt>
+                            let depth = hItems |> List.map HItem.depth |> List.fold max 0.0<pt>
+                            VItemBox (Box.HBox (hItems, width, height, depth)))
+                    lineItems @ [VItemGlue (Glue.fixedWidth 4.0<pt>)]
+                | NestedItem elements ->
+                    let nestedCtx = LayoutContext.withWidth itemWidth ctx
+                    elements |> List.collect (layoutElement nestedCtx))
+
+        | NumberedList (items, styleOverride) ->
+            let listStyle = styleOverride |> Option.defaultValue ctx.Stylesheet.ListNumber
+            let textStyle = listStyle.Text
+            let bulletWidth = listStyle.BulletWidth
+            let indent = listStyle.IndentPerLevel
+            let itemWidth = ctx.ContentWidth - indent
+
+            items |> List.mapi (fun i item ->
+                match item with
+                | SimpleItem text ->
+                    // Shape number and text
+                    let numberText = sprintf "%d." (i + 1)
+                    let numberRun = ctx.Shaper.Shape numberText textStyle.FontName textStyle.FontSize
+                    let numberBox = Box.text numberRun
+
+                    // Layout the text as a paragraph within reduced width
+                    let textItems = TextToItems.paragraphToHItems ctx.Shaper textStyle.FontName textStyle.FontSize text
+                    let textItems = TextToItems.withRaggedRight textItems
+                    let breakParams = { ctx.LineBreakParams with LineWidth = itemWidth - bulletWidth }
+                    let result = KnuthPlass.breakParagraph breakParams textItems
+                    let lineBoxes = BuildLines.buildLines (itemWidth - bulletWidth) result
+
+                    // Build list item: indent + number + text lines
+                    let lineItems =
+                        lineBoxes |> List.mapi (fun lineIdx lineBox ->
+                            let hItems =
+                                if lineIdx = 0 then
+                                    // First line: indent + number + text
+                                    [ HItemBox (Box.Kern indent)
+                                      HItemBox numberBox
+                                      HItemBox (Box.Kern (bulletWidth - Box.width numberBox))
+                                      HItemBox lineBox ]
+                                else
+                                    // Continuation: indent + number width space + text
+                                    [ HItemBox (Box.Kern (indent + bulletWidth))
+                                      HItemBox lineBox ]
+                            let width = hItems |> List.sumBy HItem.width
+                            let height = hItems |> List.map HItem.height |> List.fold max 0.0<pt>
+                            let depth = hItems |> List.map HItem.depth |> List.fold max 0.0<pt>
+                            VItemBox (Box.HBox (hItems, width, height, depth)))
+                    lineItems @ [VItemGlue (Glue.fixedWidth 4.0<pt>)]
+                | NestedItem elements ->
+                    let nestedCtx = LayoutContext.withWidth itemWidth ctx
+                    elements |> List.collect (layoutElement nestedCtx))
+            |> List.concat
+
+        | BlockQuote elements ->
+            let nestedCtx = LayoutContext.withWidth (ctx.ContentWidth - 72.0<pt>) ctx
+            elements |> List.collect (layoutElement nestedCtx)
+
+        | CodeBlock code ->
+            let style = ctx.Stylesheet.Code
+            let lines = code.Split([|'\n'|])
+            let mutable result = []
+            for line in lines do
+                let run = ctx.Shaper.Shape line style.Text.FontName style.Text.FontSize
+                result <- VItemBox (Box.text run) :: result
+            List.rev result
+
+        | Table tableDef ->
+            let columns = tableDef.Columns
+            let numCols = List.length columns
+
+            // Calculate column widths
+            let colWidths =
+                columns |> List.map (fun col ->
+                    Dim.resolve ctx.ContentWidth (ctx.ContentWidth / float numCols) col.Width)
+
+            // Layout a single cell
+            let layoutCell (colIdx: int) (cell: TableCell) : Box =
+                let cellStyle = cell.Style |> Option.defaultValue ctx.Stylesheet.TableCell
+                let cellWidth =
+                    // Handle colspan
+                    [colIdx .. colIdx + cell.ColSpan - 1]
+                    |> List.sumBy (fun i -> if i < numCols then colWidths.[i] else 0.0<pt>)
+
+                let innerWidth = cellWidth - cellStyle.PaddingLeft - cellStyle.PaddingRight
+
+                // Layout cell content
+                let cellCtx = LayoutContext.withWidth innerWidth ctx
+                let contentItems =
+                    cell.Content
+                    |> List.collect (layoutElement cellCtx)
+
+                // Build content box
+                let contentHeight =
+                    contentItems |> List.sumBy VItem.height
+
+                // Create cell box with padding
+                let cellItems = [
+                    VItemGlue (Glue.fixedWidth cellStyle.PaddingTop)
+                    yield! contentItems
+                    VItemGlue (Glue.fixedWidth cellStyle.PaddingBottom)
+                ]
+
+                let totalHeight = cellStyle.PaddingTop + contentHeight + cellStyle.PaddingBottom
+                let contentBox = Box.VBox (cellItems, cellWidth, totalHeight, 0.0<pt>)
+                // Wrap with Cell to carry background/border style info
+                Box.cell cellStyle.BackgroundColor cellStyle.BorderTop cellStyle.BorderRight cellStyle.BorderBottom cellStyle.BorderLeft contentBox
+
+            // Layout a row
+            let layoutRow (row: TableRow) : Box =
+                let cellBoxes = row |> List.mapi layoutCell
+
+                // Find max height for the row
+                let rowHeight =
+                    cellBoxes |> List.map Box.height |> List.fold max 0.0<pt>
+
+                // Adjust each cell to have the row height (for proper border alignment)
+                let adjustedCells =
+                    cellBoxes |> List.map (fun cellBox ->
+                        match cellBox with
+                        | Box.Cell (content, bg, bt, br, bb, bl) ->
+                            let contentHeight = Box.height content
+                            if contentHeight < rowHeight then
+                                // Add padding to make content height match row height
+                                match content with
+                                | Box.VBox (items, w, h, d) ->
+                                    let padding = rowHeight - contentHeight
+                                    let paddedItems = items @ [VItemGlue (Glue.fixedWidth padding)]
+                                    let paddedContent = Box.VBox (paddedItems, w, rowHeight, d)
+                                    Box.Cell (paddedContent, bg, bt, br, bb, bl)
+                                | _ -> cellBox
+                            else cellBox
+                        | _ -> cellBox)
+
+                // Create HBox with all cells
+                let items = adjustedCells |> List.map HItemBox
+                Box.HBox (items, ctx.ContentWidth, rowHeight, 0.0<pt>)
+
+            // Layout all rows
+            let headerBoxes = tableDef.HeaderRows |> List.map layoutRow
+            let bodyBoxes = tableDef.BodyRows |> List.map layoutRow
+            let footerBoxes = tableDef.FooterRows |> List.map layoutRow
+
+            // Convert to VItems
+            // Header rows are plain VItemBox (not repeated)
+            // Body and footer rows are VItemTableRow (carry header reference for repetition)
+            let headerItems = headerBoxes |> List.map VItemBox
+            let bodyItems = bodyBoxes |> List.map (fun rowBox -> VItemTableRow (rowBox, headerBoxes))
+            let footerItems = footerBoxes |> List.map (fun rowBox -> VItemTableRow (rowBox, headerBoxes))
+
+            let result = headerItems @ bodyItems @ footerItems
+
+            // Add spacing before/after table
+            [VItemGlue (Glue.fixedWidth 6.0<pt>)]
+            @ result
+            @ [VItemGlue (Glue.fixedWidth 6.0<pt>)]
+
+        | Image (name, width, _) ->
+            match ctx.Images.TryFind name with
+            | Some imgInfo ->
+                // Use actual image dimensions
+                match width with
+                | Dim.Content ->
+                    // Use intrinsic size (pixels to points at 72 DPI)
+                    let w = float imgInfo.PixelWidth * 1.0<pt>
+                    let h = float imgInfo.PixelHeight * 1.0<pt>
+                    // Clamp to content width if too large
+                    if w > ctx.ContentWidth then
+                        let (w', h') = ImageInfo.withWidth ctx.ContentWidth imgInfo
+                        [VItemBox (Box.image name w' h')]
+                    else
+                        [VItemBox (Box.image name w h)]
+                | _ ->
+                    // Fixed/percent/fill width - calculate height from aspect ratio
+                    let w = Dim.resolve ctx.ContentWidth 100.0<pt> width
+                    let (_, h) = ImageInfo.withWidth w imgInfo
+                    [VItemBox (Box.image name w h)]
+            | None ->
+                // Fallback for unknown images
+                let w = Dim.resolve ctx.ContentWidth 100.0<pt> width
+                let h = w * 0.75  // Default aspect ratio
+                [VItemBox (Box.image name w h)]
+
+        | PageBreak ->
+            [VItemPenalty Penalty.negInfinity]
+
+        | VerticalSpace amount ->
+            [VItemGlue (Glue.fixedWidth amount)]
+
+        | HorizontalRule thickness ->
+            [VItemGlue (Glue.fixedWidth 6.0<pt>)
+             VItemBox (Box.hrule ctx.ContentWidth thickness)
+             VItemGlue (Glue.fixedWidth 6.0<pt>)]
+
+        | Styled (style, elements) ->
+            let styledCtx = { ctx with Stylesheet = { ctx.Stylesheet with Body = style } }
+            elements |> List.collect (layoutElement styledCtx)
+
+        | Columns (config, elements) ->
+            layoutColumns ctx config elements
+
+        | Raw boxes ->
+            boxes |> List.map VItemBox
+
+        | Flex (config, items) ->
+            layoutFlex ctx config items
+
+        | DropCapParagraph (text, lines, styleOverride) ->
+            layoutDropCap ctx (styleOverride |> Option.defaultValue ctx.Stylesheet.Body) text lines
+
+        | MarginNote (content, side) ->
+            // Layout margin note content at margin width
+            let geometry = ctx.Stylesheet.Body.Text.FontSize * 1.0  // Dummy, we'll use actual margin
+            let marginWidth = 60.0<pt>  // Typical margin note width
+            let marginCtx = LayoutContext.withWidth marginWidth ctx
+
+            // Layout content and combine into a single VBox
+            let contentItems = layoutElement marginCtx content
+            let contentHeight = contentItems |> List.sumBy VItem.height
+            let contentBox = Box.VBox (contentItems, marginWidth, contentHeight, 0.0<pt>)
+
+            // Convert Document.MarginSide to Boxes.MarginSide
+            let boxesSide =
+                match side with
+                | Document.LeftMargin -> Boxes.LeftMargin
+                | Document.RightMargin -> Boxes.RightMargin
+
+            [VItemMarginNote (contentBox, boxesSide)]
+
+        | Float (content, position) ->
+            // Layout float content
+            let floatItems = content |> List.collect (layoutElement ctx)
+            let floatHeight = floatItems |> List.sumBy VItem.height
+            let floatBox = Box.VBox (floatItems, ctx.ContentWidth, floatHeight, 0.0<pt>)
+            // Convert Document.FloatPosition to Boxes.FloatPosition
+            let boxesPosition =
+                match position with
+                | Document.FloatTop -> Boxes.FloatTop
+                | Document.FloatBottom -> Boxes.FloatBottom
+            [VItemFloat (floatBox, boxesPosition)]
+
+        | Wrap (boxElement, side, content) ->
+            layoutWrap ctx boxElement side content
+
+        | Container (content, style) ->
+            // Layout content with reduced width for padding
+            let innerWidth = ctx.ContentWidth - style.Padding.Left - style.Padding.Right
+            let innerCtx = LayoutContext.withWidth innerWidth ctx
+            let contentItems = content |> List.collect (layoutElement innerCtx)
+            let contentHeight = contentItems |> List.sumBy VItem.height
+
+            // Build content VBox
+            let contentVBox = Box.VBox (contentItems, innerWidth, contentHeight, 0.0<pt>)
+
+            // Wrap in HBox with padding
+            let paddedContent =
+                let items = [
+                    if style.Padding.Left > 0.0<pt> then HItemBox (Box.Kern style.Padding.Left)
+                    HItemBox contentVBox
+                    if style.Padding.Right > 0.0<pt> then HItemBox (Box.Kern style.Padding.Right)
+                ]
+                let width = ctx.ContentWidth
+                Box.HBox (items, width, contentHeight, 0.0<pt>)
+
+            // Add vertical padding
+            let fullHeight = style.Padding.Top + contentHeight + style.Padding.Bottom
+            let paddedItems = [
+                if style.Padding.Top > 0.0<pt> then VItemGlue (Glue.fixedWidth style.Padding.Top)
+                VItemBox paddedContent
+                if style.Padding.Bottom > 0.0<pt> then VItemGlue (Glue.fixedWidth style.Padding.Bottom)
+            ]
+            let paddedVBox = Box.VBox (paddedItems, ctx.ContentWidth, fullHeight, 0.0<pt>)
+
+            // Wrap in Cell for border/background rendering
+            let borderTop = ContainerStyle.effectiveBorderTop style
+            let borderRight = ContainerStyle.effectiveBorderRight style
+            let borderBottom = ContainerStyle.effectiveBorderBottom style
+            let borderLeft = ContainerStyle.effectiveBorderLeft style
+
+            let containerBox = Box.cell style.Background borderTop borderRight borderBottom borderLeft paddedVBox
+            [VItemBox containerBox]
+
+        | ResetPageNumber newNumber ->
+            [VItemResetPageNumber newNumber]
+
+        | SetPageFormat format ->
+            [VItemSetPageFormat format]
+
+    /// Layout text that wraps around a box
+    and layoutWrap (ctx: LayoutContext) (boxElement: Element) (side: WrapSide) (content: Element list) : VItem list =
+        // Layout the wrapped box first to get its size
+        let boxItems = layoutElement ctx boxElement
+        let boxHeight = boxItems |> List.sumBy VItem.height
+        let boxWidth = boxItems |> List.map VItem.width |> List.fold max 0.0<pt>
+        // Use a fixed portion of width if box is tiny or zero
+        let effectiveBoxWidth = max boxWidth (ctx.ContentWidth * 0.25) + 12.0<pt>  // Add padding
+        let wrapBox = Box.VBox (boxItems, effectiveBoxWidth, boxHeight, 0.0<pt>)
+
+        // Layout content at reduced width
+        let reducedWidth = ctx.ContentWidth - effectiveBoxWidth
+        let reducedCtx = LayoutContext.withWidth reducedWidth ctx
+        let contentItems = content |> List.collect (layoutElement reducedCtx)
+        let contentHeight = contentItems |> List.sumBy VItem.height
+
+        // Split content into items that wrap and items that don't
+        let mutable heightSoFar = 0.0<pt>
+        let mutable wrapItems = []
+        let mutable afterWrapItems = []
+        let mutable pastWrapBox = false
+
+        for item in contentItems do
+            let itemHeight = VItem.height item
+            if not pastWrapBox then
+                wrapItems <- wrapItems @ [item]
+                heightSoFar <- heightSoFar + itemHeight
+                if heightSoFar >= boxHeight then
+                    pastWrapBox <- true
+            else
+                afterWrapItems <- afterWrapItems @ [item]
+
+        // Build the wrapped section: box on one side, content on the other
+        let wrapSectionHeight = heightSoFar
+        let wrapContentVBox = Box.VBox (wrapItems, reducedWidth, wrapSectionHeight, 0.0<pt>)
+
+        // Create the combined HBox with box and content side by side
+        let hItems =
+            match side with
+            | WrapLeft ->
+                // Box on left, content on right
+                [HItemBox wrapBox; HItemBox wrapContentVBox]
+            | WrapRight ->
+                // Content on left, box on right
+                [HItemBox wrapContentVBox; HItemBox wrapBox]
+
+        let combinedWidth = effectiveBoxWidth + reducedWidth
+        let combinedHeight = max boxHeight wrapSectionHeight
+        let combinedBox = Box.HBox (hItems, combinedWidth, combinedHeight, 0.0<pt>)
+
+        // Return the combined wrap section, then remaining items at full width
+        // For items after the wrap, we need to re-layout at full width
+        let afterWrapVItems =
+            if afterWrapItems.IsEmpty then []
+            else afterWrapItems  // These are already laid out, just use them
+
+        [VItemBox combinedBox] @ afterWrapVItems
+
+    /// Layout drop cap paragraph
+    and layoutDropCap (ctx: LayoutContext) (style: ParagraphStyle) (text: string) (dropLines: int) : VItem list =
+        if System.String.IsNullOrWhiteSpace text then []
+        else
+            let textStyle = style.Text
+            let effectiveWidth = ctx.ContentWidth - style.LeftIndent - style.RightIndent
+
+            // Extract first character and rest of text
+            let firstChar = text.[0].ToString()
+            let restText = if text.Length > 1 then text.Substring(1) else ""
+
+            // Get body text metrics for line height calculation
+            let metrics = ctx.Shaper.GetMetrics textStyle.FontName textStyle.FontSize
+            let lineHeight = metrics.Ascender + metrics.Descender
+
+            // Calculate drop cap size to span N lines
+            // The drop cap should have its top at line 1's cap height and
+            // its baseline at line N's baseline
+            // Total height from line 1 top to line N baseline ≈ (N-1) * lineHeight + ascender
+            let dropCapTargetHeight = lineHeight * float (dropLines - 1) + metrics.Ascender
+            // Font ascender is typically ~75% of em size, so scale accordingly
+            let dropCapSize = dropCapTargetHeight / 0.75
+
+            // Shape the drop cap
+            let dropCapRun = ctx.Shaper.Shape firstChar textStyle.FontName dropCapSize
+            let dropCapWidth = dropCapRun.TotalAdvance + 6.0<pt>  // Add padding
+
+            // Layout first lines at reduced width
+            let reducedWidth = effectiveWidth - dropCapWidth
+            let reducedItems =
+                match ctx.Hyphenate with
+                | Some hyphenate ->
+                    TextToItems.paragraphToHItemsWithHyphenation ctx.Shaper textStyle.FontName textStyle.FontSize hyphenate restText
+                | None ->
+                    TextToItems.paragraphToHItems ctx.Shaper textStyle.FontName textStyle.FontSize restText
+
+            let reducedItems =
+                match style.Alignment with
+                | Justified -> reducedItems
+                | RaggedRight -> TextToItems.withRaggedRight reducedItems
+                | RaggedLeft -> TextToItems.withRaggedLeft reducedItems
+                | Centered -> TextToItems.withCentered reducedItems
+
+            let reducedBreakParams = { ctx.LineBreakParams with LineWidth = reducedWidth; Alignment = style.Alignment }
+            let reducedResult = KnuthPlass.breakParagraph reducedBreakParams reducedItems
+            let reducedLineBoxes = BuildLines.buildLines reducedWidth reducedResult
+
+            // Split into lines that wrap around drop cap and lines that don't
+            let (dropCapLines, remainingLines) =
+                if reducedLineBoxes.Length <= dropLines then
+                    (reducedLineBoxes, [])
+                else
+                    (List.take dropLines reducedLineBoxes, List.skip dropLines reducedLineBoxes)
+
+            // Build the drop cap section as a combined unit
+            // The key insight: we create a VBox of indented lines alongside the drop cap,
+            // then wrap them in an HBox. The drop cap baseline aligns with the last line.
+            let dropCapLinesVItems = dropCapLines |> List.map VItemBox
+            let linesHeight = dropCapLines |> List.sumBy Box.totalHeight
+            let linesVBox = Box.VBox (dropCapLinesVItems, reducedWidth, linesHeight, 0.0<pt>)
+
+            // Create drop cap box with adjusted dimensions for proper baseline alignment
+            // The drop cap's baseline should align with the last line's baseline
+            // In an HBox, all items share the same baseline y. For a VBox, y is the bottom.
+            // The last line's baseline is at y + lastLineDepth from the VBox bottom.
+            // So we need the drop cap baseline to be at y + lastLineDepth.
+            // We achieve this by giving the drop cap a "depth" equal to lastLineDepth.
+            let lastLineDepth = if dropCapLines.IsEmpty then 0.0<pt> else Box.depth (List.last dropCapLines)
+
+            // Create adjusted drop cap: same visual content, but height = linesHeight - lastLineDepth
+            // and depth = lastLineDepth. This aligns the baseline correctly.
+            let adjustedDropCapBox =
+                Box.Content (Content.Text dropCapRun, dropCapRun.TotalAdvance, linesHeight - lastLineDepth, lastLineDepth)
+
+            // Build combined HBox
+            let hItems =
+                if style.LeftIndent > 0.0<pt> then
+                    [ HItemBox (Box.Kern style.LeftIndent)
+                      HItemBox adjustedDropCapBox
+                      HItemBox (Box.Kern (dropCapWidth - dropCapRun.TotalAdvance))
+                      HItemBox linesVBox ]
+                else
+                    [ HItemBox adjustedDropCapBox
+                      HItemBox (Box.Kern (dropCapWidth - dropCapRun.TotalAdvance))
+                      HItemBox linesVBox ]
+
+            let combinedWidth = effectiveWidth
+            let combinedHeight = linesHeight - lastLineDepth
+            let combinedDepth = lastLineDepth
+            let dropCapSection = [VItemBox (Box.HBox (hItems, combinedWidth, combinedHeight, combinedDepth))]
+
+            // Build remaining lines at full width
+            let remainingSection =
+                remainingLines |> List.map (fun lineBox ->
+                    if style.LeftIndent > 0.0<pt> then
+                        let hItems = [ HItemBox (Box.Kern style.LeftIndent); HItemBox lineBox ]
+                        let width = hItems |> List.sumBy HItem.width
+                        let height = HItem.height (HItemBox lineBox)
+                        let depth = HItem.depth (HItemBox lineBox)
+                        VItemBox (Box.HBox (hItems, width, height, depth))
+                    else
+                        VItemBox lineBox)
+
+            // Combine all sections
+            let mutable result = []
+            if style.SpaceBefore > 0.0<pt> then
+                result <- VItemGlue (Glue.fixedWidth style.SpaceBefore) :: result
+
+            result <- result @ dropCapSection @ remainingSection
+
+            if style.SpaceAfter > 0.0<pt> then
+                result <- result @ [VItemGlue (Glue.fixedWidth style.SpaceAfter)]
+
+            result
+
+    /// Layout flex container
+    and layoutFlex (ctx: LayoutContext) (config: FlexConfig) (items: FlexItem list) : VItem list =
+        if items.IsEmpty then []
+        else
+            match config.Direction with
+            | FlexDirection.Row ->
+                // For row layout, we need to calculate widths first, then layout content
+                let numItems = List.length items
+                let totalGaps = config.Gap * float (numItems - 1)
+
+                // Helper to get natural content width of a box (actual content, not container width)
+                let rec getContentWidth (box: Box) =
+                    match box with
+                    | Box.HBox (items, _, _, _) ->
+                        items |> List.sumBy (function
+                            | HItemBox b -> getContentWidth b
+                            | HItemGlue g -> g.Width
+                            | HItemPenalty _ -> 0.0<pt>
+                            | HItemDiscretionary (_, _, Some nb) -> getContentWidth nb
+                            | HItemDiscretionary _ -> 0.0<pt>)
+                    | Box.VBox (items, w, _, _) ->
+                        items |> List.map (function
+                            | VItemBox b -> getContentWidth b
+                            | _ -> 0.0<pt>)
+                        |> List.fold max 0.0<pt>
+                    | Box.Content (_, w, _, _) -> w
+                    | Box.Kern w -> w
+                    | Box.Cell (content, _, _, _, _, _) -> getContentWidth content
+                    | Box.Rotated _ as rotated -> Box.width rotated  // Use rotated bounding box width
+
+                // First pass: calculate basis sizes (some may need measuring)
+                let basisSizes =
+                    items |> List.map (fun item ->
+                        match item.Basis with
+                        | Dim.Fixed f -> (item, f, false)  // Fixed size, no measure needed
+                        | Dim.Percent p -> (item, ctx.ContentWidth * float p, false)
+                        | Dim.Content | Dim.Fill ->
+                            // Need to measure - layout with large width to get natural size
+                            let measureCtx = LayoutContext.withWidth 10000.0<pt> ctx
+                            let vItems = layoutElement measureCtx item.Content
+                            // Get actual content width, not container width
+                            let naturalWidth =
+                                vItems
+                                |> List.map (function VItemBox b -> getContentWidth b | _ -> 0.0<pt>)
+                                |> List.fold max 0.0<pt>
+                            (item, naturalWidth, true))
+
+                // Sum of all basis sizes
+                let totalBasis = basisSizes |> List.sumBy (fun (_, basis, _) -> basis)
+
+                // Remaining space after basis + gaps
+                let remainingSpace = ctx.ContentWidth - totalBasis - totalGaps
+
+                // Distribute remaining space
+                let finalWidths =
+                    if remainingSpace > 0.0<pt> then
+                        // Distribute to growers
+                        let totalGrow = basisSizes |> List.sumBy (fun (item, _, _) -> item.Grow)
+                        if totalGrow > 0.0 then
+                            basisSizes |> List.map (fun (item, basis, _) ->
+                                let extra = remainingSpace * (item.Grow / totalGrow)
+                                (item, basis + extra))
+                        else
+                            basisSizes |> List.map (fun (item, basis, _) -> (item, basis))
+                    elif remainingSpace < 0.0<pt> then
+                        // Shrink
+                        let totalShrink = basisSizes |> List.sumBy (fun (item, _, _) -> item.Shrink)
+                        if totalShrink > 0.0 then
+                            let shrinkAmount = abs remainingSpace
+                            basisSizes |> List.map (fun (item, basis, _) ->
+                                let reduction = shrinkAmount * (item.Shrink / totalShrink)
+                                (item, max 0.0<pt> (basis - reduction)))
+                        else
+                            basisSizes |> List.map (fun (item, basis, _) -> (item, basis))
+                    else
+                        basisSizes |> List.map (fun (item, basis, _) -> (item, basis))
+
+                // Now layout each item with its final width
+                let layoutItems =
+                    finalWidths |> List.map (fun (item, width) ->
+                        let itemCtx = LayoutContext.withWidth width ctx
+                        let vItems = layoutElement itemCtx item.Content
+                        let height = vItems |> List.sumBy VItem.height
+                        let box = Box.VBox (vItems, width, height, 0.0<pt>)
+                        (box, width, height))
+
+                // Calculate cross axis max size (height for row layout)
+                let maxHeight = layoutItems |> List.map (fun (_, _, h) -> h) |> List.fold max 0.0<pt>
+
+                // Calculate main axis positions based on justify
+                let totalUsedWidth = layoutItems |> List.sumBy (fun (_, w, _) -> w)
+                let usedSpace = totalUsedWidth + totalGaps
+                let freeSpace = max 0.0<pt> (ctx.ContentWidth - usedSpace)
+
+                let (startOffset, itemSpacing) =
+                    match config.Justify with
+                    | JustifyStart -> (0.0<pt>, 0.0<pt>)
+                    | JustifyEnd -> (freeSpace, 0.0<pt>)
+                    | JustifyCenter -> (freeSpace / 2.0, 0.0<pt>)
+                    | SpaceBetween ->
+                        if numItems > 1 then (0.0<pt>, freeSpace / float (numItems - 1))
+                        else (0.0<pt>, 0.0<pt>)
+                    | SpaceAround ->
+                        let space = freeSpace / float numItems
+                        (space / 2.0, space)
+                    | SpaceEvenly ->
+                        let space = freeSpace / float (numItems + 1)
+                        (space, space)
+
+                // Build HBox with all items
+                let hItems =
+                    layoutItems |> List.mapi (fun i (box, width, height) ->
+                        if i = 0 then
+                            if startOffset > 0.0<pt> then
+                                [ HItemBox (Box.Kern startOffset); HItemBox box ]
+                            else
+                                [ HItemBox box ]
+                        else
+                            [ HItemBox (Box.Kern (config.Gap + itemSpacing)); HItemBox box ])
+                    |> List.concat
+
+                let rowBox = Box.HBox (hItems, ctx.ContentWidth, maxHeight, 0.0<pt>)
+                [VItemBox rowBox]
+
+            | FlexDirection.Column ->
+                // Column layout: layout each item at full width, stack vertically
+                let layoutItems =
+                    items |> List.map (fun item ->
+                        let vItems = layoutElement ctx item.Content
+                        let height = vItems |> List.sumBy VItem.height
+                        (vItems, height, item))
+
+                let numItems = List.length items
+                let totalGaps = config.Gap * float (numItems - 1)
+                let totalHeight = layoutItems |> List.sumBy (fun (_, h, _) -> h)
+
+                // For column layout, justify affects vertical spacing
+                // (Limited implementation - just add gaps)
+                let mutable result = []
+                for i, (vItems, height, item) in layoutItems |> List.indexed do
+                    if i > 0 then
+                        result <- VItemGlue (Glue.fixedWidth config.Gap) :: result
+                    for vItem in vItems do
+                        result <- vItem :: result
+                List.rev result
+
+    /// Layout multi-column content
+    and layoutColumns (ctx: LayoutContext) (config: ColumnConfig) (elements: Element list) : VItem list =
+        let numCols = config.Count
+        let totalGaps = float (numCols - 1) * config.Gap
+        let columnWidth = (ctx.ContentWidth - totalGaps) / float numCols
+
+        // Layout content with column width
+        let columnCtx = LayoutContext.withWidth columnWidth ctx
+        let allItems = elements |> List.collect (layoutElement columnCtx)
+
+        // Calculate total content height
+        let totalHeight = allItems |> List.sumBy VItem.height
+
+        // Target height per column (balanced)
+        let targetColumnHeight = totalHeight / float numCols
+
+        // Break items into columns
+        let rec breakIntoColumns (items: VItem list) (currentCol: VItem list) (currentHeight: float<pt>) (cols: VItem list list) : VItem list list =
+            match items with
+            | [] ->
+                if currentCol.IsEmpty then List.rev cols
+                else List.rev ((List.rev currentCol) :: cols)
+            | item :: rest ->
+                let itemHeight = VItem.height item
+                let wouldExceed = currentHeight + itemHeight > targetColumnHeight * 1.1 // Allow 10% overflow
+                let isLastColumn = List.length cols >= numCols - 1
+
+                if wouldExceed && not isLastColumn && not currentCol.IsEmpty then
+                    // Start new column
+                    breakIntoColumns items [] 0.0<pt> ((List.rev currentCol) :: cols)
+                else
+                    // Add to current column
+                    breakIntoColumns rest (item :: currentCol) (currentHeight + itemHeight) cols
+
+        let columnItems = breakIntoColumns allItems [] 0.0<pt> []
+
+        // Ensure we have the right number of columns (pad with empty if needed)
+        let paddedColumns =
+            if columnItems.Length < numCols then
+                columnItems @ List.replicate (numCols - columnItems.Length) []
+            else
+                columnItems |> List.take numCols
+
+        // Calculate max column height for the row
+        let maxHeight =
+            paddedColumns
+            |> List.map (List.sumBy VItem.height)
+            |> List.fold max 0.0<pt>
+
+        // Build each column as a VBox
+        let columnBoxes =
+            paddedColumns |> List.map (fun items ->
+                let height = items |> List.sumBy VItem.height
+                Box.VBox (items, columnWidth, height, 0.0<pt>))
+
+        // Build HBox with columns and gaps/rules
+        let hItems =
+            columnBoxes
+            |> List.mapi (fun i colBox ->
+                if i = 0 then
+                    [HItemBox colBox]
+                else
+                    match config.Rule with
+                    | Some thickness ->
+                        let halfGap = config.Gap / 2.0
+                        [ HItemBox (Box.Kern halfGap)
+                          HItemBox (Box.vrule thickness maxHeight)
+                          HItemBox (Box.Kern halfGap)
+                          HItemBox colBox ]
+                    | None ->
+                        [ HItemBox (Box.Kern config.Gap)
+                          HItemBox colBox ])
+            |> List.concat
+
+        let rowBox = Box.HBox (hItems, ctx.ContentWidth, maxHeight, 0.0<pt>)
+        [VItemBox rowBox]
+
+    let layoutDocument (shaper: IShaper) (doc: Document) : VItem list =
+        let ctx = LayoutContext.create shaper doc
+        doc.Elements |> List.collect (layoutElement ctx)
+
+    let layoutDocumentWithHyphenation (shaper: IShaper) (hyphenate: TextToItems.HyphenationFn) (doc: Document) : VItem list =
+        let ctx =
+            LayoutContext.create shaper doc
+            |> LayoutContext.withHyphenation hyphenate
+        doc.Elements |> List.collect (layoutElement ctx)
