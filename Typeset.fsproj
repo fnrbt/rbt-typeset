@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Fonts/Inter-Regular.ttf" />
+    <EmbeddedResource Include="Fonts/Inter-Bold.ttf" />
+    <EmbeddedResource Include="Fonts/Inter-Italic.ttf" />
+    <EmbeddedResource Include="Fonts/Inter-BoldItalic.ttf" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Units.fs" />
+    <Compile Include="Shaping.fs" />
+    <Compile Include="FsPdfShaper.fs" />
+    <Compile Include="NativeShaper.fs" />
+    <Compile Include="Boxes.fs" />
+    <Compile Include="BoxBuilder.fs" />
+    <Compile Include="LineBreaking.fs" />
+    <Compile Include="EnglishPatternsData.fs" />
+    <Compile Include="Hyphenation.fs" />
+    <Compile Include="PageBreaking.fs" />
+    <Compile Include="Styles.fs" />
+    <Compile Include="Document.fs" />
+    <Compile Include="HtmlBuilder.fs" />
+    <Compile Include="Layout.fs" />
+    <Compile Include="Render.fs" />
+    <Compile Include="FontResources.fs" />
+    <Compile Include="Typeset.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../pdf/FsPdf.fsproj" />
+    <ProjectReference Include="../shaper/Shaper.fsproj" />
+  </ItemGroup>
+</Project>
