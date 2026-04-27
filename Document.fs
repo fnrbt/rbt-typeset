@@ -43,6 +43,10 @@ and TableDef = {
     BodyRows: TableRow list
     /// Footer rows
     FooterRows: TableRow list
+    /// Space before the table
+    SpaceBefore: float<pt>
+    /// Space after the table
+    SpaceAfter: float<pt>
 }
 
 /// Column layout configuration
@@ -414,7 +418,9 @@ module Table =
         Table { Columns = columns
                 HeaderRows = headerRows
                 BodyRows = bodyRows
-                FooterRows = [] }
+                FooterRows = []
+                SpaceBefore = 0.0<pt>
+                SpaceAfter = 0.0<pt> }
 
     let simple headers rows =
         let cols = headers |> List.map (fun _ -> column (Fixed 100.0<pt>) Breaking.RaggedRight)

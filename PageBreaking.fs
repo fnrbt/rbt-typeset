@@ -246,7 +246,9 @@ module PageBreaker =
             baseTargetHeight - floatHeight currentTopFloats - floatHeight currentBottomFloats
 
         let finishPage () =
-            if not currentPageItems.IsEmpty || not currentMarginNotes.IsEmpty || not currentTopFloats.IsEmpty || not currentBottomFloats.IsEmpty then
+            let hasBoxContent =
+                currentPageItems |> List.exists (function VItemBox _ | VItemTableRow _ -> true | _ -> false)
+            if hasBoxContent || not currentMarginNotes.IsEmpty || not currentTopFloats.IsEmpty || not currentBottomFloats.IsEmpty then
                 let contentStartY = geometry.Height - geometry.MarginTop
                 let topFloatHeight = floatHeight currentTopFloats
                 let bottomFloatHeight = floatHeight currentBottomFloats

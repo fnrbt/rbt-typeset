@@ -282,7 +282,7 @@ module Render =
         | Box.Kern _ ->
             []  // Kerns are just spacing, nothing to render
 
-        | Box.Cell (content, background, borderTop, borderRight, borderBottom, borderLeft) ->
+        | Box.Cell (content, background, borderTop, borderRight, borderBottom, borderLeft, paddingLeft, _paddingRight) ->
             let w = Box.width content
             let h = Box.height content
 
@@ -341,7 +341,7 @@ module Render =
                     ops
 
             // Render content
-            let contentOps = renderBox ctx content x y
+            let contentOps = renderBox ctx content (x + paddingLeft) y
 
             bgOps @ borderOps @ contentOps
 
