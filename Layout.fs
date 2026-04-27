@@ -477,7 +477,7 @@ module Layout =
                 let totalHeight = cellStyle.PaddingTop + contentHeight + cellStyle.PaddingBottom
                 let contentBox = Box.VBox (cellItems, cellWidth, totalHeight, 0.0<pt>)
                 // Wrap with Cell to carry background/border style info
-                Box.cell cellStyle.BackgroundColor cellStyle.BorderTop cellStyle.BorderRight cellStyle.BorderBottom cellStyle.BorderLeft contentBox
+                Box.cell cellStyle.BackgroundColor cellStyle.BorderTop cellStyle.BorderRight cellStyle.BorderBottom cellStyle.BorderLeft cellStyle.PaddingLeft cellStyle.PaddingRight contentBox
 
             // Layout a row
             let layoutRow (row: TableRow) : Box =
@@ -491,7 +491,7 @@ module Layout =
                 let adjustedCells =
                     cellBoxes |> List.map (fun cellBox ->
                         match cellBox with
-                        | Box.Cell (content, bg, bt, br, bb, bl) ->
+                        | Box.Cell (content, bg, bt, br, bb, bl, pl, pr) ->
                             let contentHeight = Box.height content
                             if contentHeight < rowHeight then
                                 // Add padding to make content height match row height
@@ -500,7 +500,7 @@ module Layout =
                                     let padding = rowHeight - contentHeight
                                     let paddedItems = items @ [VItemGlue (Glue.fixedWidth padding)]
                                     let paddedContent = Box.VBox (paddedItems, w, rowHeight, d)
-                                    Box.Cell (paddedContent, bg, bt, br, bb, bl)
+                                    Box.Cell (paddedContent, bg, bt, br, bb, bl, pl, pr)
                                 | _ -> cellBox
                             else cellBox
                         | _ -> cellBox)
@@ -524,9 +524,9 @@ module Layout =
             let result = headerItems @ bodyItems @ footerItems
 
             // Add spacing before/after table
-            [VItemGlue (Glue.fixedWidth 6.0<pt>)]
+            [VItemGlue (Glue.fixedWidth tableDef.SpaceBefore)]
             @ result
-            @ [VItemGlue (Glue.fixedWidth 6.0<pt>)]
+            @ [VItemGlue (Glue.fixedWidth tableDef.SpaceAfter)]
 
         | Image (name, width, _) ->
             match ctx.Images.TryFind name with
@@ -650,7 +650,7 @@ module Layout =
             let borderBottom = ContainerStyle.effectiveBorderBottom style
             let borderLeft = ContainerStyle.effectiveBorderLeft style
 
-            let containerBox = Box.cell style.Background borderTop borderRight borderBottom borderLeft paddedVBox
+            let containerBox = Box.cell style.Background borderTop borderRight borderBottom borderLeft 0.0<pt> 0.0<pt> paddedVBox
             [VItemBox containerBox]
 
         | ResetPageNumber newNumber ->
@@ -859,7 +859,7 @@ module Layout =
                         |> List.fold max 0.0<pt>
                     | Box.Content (_, w, _, _) -> w
                     | Box.Kern w -> w
-                    | Box.Cell (content, _, _, _, _, _) -> getContentWidth content
+                    | Box.Cell (content, _, _, _, _, _, _, _) -> getContentWidth content
                     | Box.Rotated _ as rotated -> Box.width rotated  // Use rotated bounding box width
 
                 // First pass: calculate basis sizes (some may need measuring)

@@ -63,7 +63,7 @@ type Box =
     | Content of content: Content * width: float<pt> * height: float<pt> * depth: float<pt>
     | Kern of width: float<pt>
     /// A styled cell (for tables) with optional background and borders
-    | Cell of content: Box * background: Color option * borderTop: BorderStyle option * borderRight: BorderStyle option * borderBottom: BorderStyle option * borderLeft: BorderStyle option
+    | Cell of content: Box * background: Color option * borderTop: BorderStyle option * borderRight: BorderStyle option * borderBottom: BorderStyle option * borderLeft: BorderStyle option * paddingLeft: float<pt> * paddingRight: float<pt>
     /// Rotated content (angle in degrees, counterclockwise)
     | Rotated of content: Box * angle: float
 
@@ -161,7 +161,7 @@ module Box =
         | Box.VBox (_, w, _, _) -> w
         | Box.Content (_, w, _, _) -> w
         | Box.Kern w -> w
-        | Box.Cell (content, _, _, _, _, _) -> width content
+        | Box.Cell (content, _, _, _, _, _, _, _) -> width content
         | Box.Rotated (content, angle) ->
             let (w, _) = rotatedBounds (width content) (height content + depth content) angle
             w
@@ -171,7 +171,7 @@ module Box =
         | Box.VBox (_, _, h, _) -> h
         | Box.Content (_, _, h, _) -> h
         | Box.Kern _ -> 0.0<pt>
-        | Box.Cell (content, _, _, _, _, _) -> height content
+        | Box.Cell (content, _, _, _, _, _, _, _) -> height content
         | Box.Rotated (content, angle) ->
             let (_, h) = rotatedBounds (width content) (height content + depth content) angle
             h
@@ -181,7 +181,7 @@ module Box =
         | Box.VBox (_, _, _, d) -> d
         | Box.Content (_, _, _, d) -> d
         | Box.Kern _ -> 0.0<pt>
-        | Box.Cell (content, _, _, _, _, _) -> depth content
+        | Box.Cell (content, _, _, _, _, _, _, _) -> depth content
         | Box.Rotated _ -> 0.0<pt>  // Rotated boxes have no depth (all in height)
 
     let totalHeight box = height box + depth box
@@ -202,8 +202,8 @@ module Box =
         Box.Content (Image name, width, height, 0.0<pt>)
 
     /// Create a styled cell with background color and borders
-    let cell (background: Color option) (borderTop: BorderStyle option) (borderRight: BorderStyle option) (borderBottom: BorderStyle option) (borderLeft: BorderStyle option) (content: Box) : Box =
-        Box.Cell (content, background, borderTop, borderRight, borderBottom, borderLeft)
+    let cell (background: Color option) (borderTop: BorderStyle option) (borderRight: BorderStyle option) (borderBottom: BorderStyle option) (borderLeft: BorderStyle option) (paddingLeft: float<pt>) (paddingRight: float<pt>) (content: Box) : Box =
+        Box.Cell (content, background, borderTop, borderRight, borderBottom, borderLeft, paddingLeft, paddingRight)
 
     /// Create a rotated box (angle in degrees, counterclockwise)
     let rotated (angle: float) (content: Box) : Box =
