@@ -454,22 +454,46 @@ module Render =
 module PdfBuilder =
     open FsPdf.Doc
 
-    /// Build a complete PDF from pages with ImageInfo
+    /// Walk a list of DrawOp lists and accumulate, per font name, the set of
+    /// glyph IDs referenced. We track the current font as we traverse so
+    /// each ShowTextHex/ShowTextHexWithKern op gets attributed correctly.
+    let private collectGlyphUsage (allOps: DrawOp list seq) : Map<string, Set<int>> =
+        let usage = System.Collections.Generic.Dictionary<string, System.Collections.Generic.HashSet<int>>()
+        let bumpFont name =
+            if not (usage.ContainsKey name) then
+                usage.[name] <- System.Collections.Generic.HashSet<int>()
+        for ops in allOps do
+            let mutable currentFont = ""
+            for op in ops do
+                match op with
+                | DrawOp.SetFont (name, _) ->
+                    currentFont <- name
+                    bumpFont name
+                | DrawOp.ShowTextHex hex when currentFont <> "" ->
+                    bumpFont currentFont
+                    let set = usage.[currentFont]
+                    let mutable i = 0
+                    while i + 4 <= hex.Length do
+                        let gid = System.Convert.ToInt32(hex.Substring(i, 4), 16)
+                        set.Add(gid) |> ignore
+                        i <- i + 4
+                | DrawOp.ShowTextHexWithKern pairs when currentFont <> "" ->
+                    bumpFont currentFont
+                    let set = usage.[currentFont]
+                    for (gid, _kern) in pairs do
+                        set.Add(gid) |> ignore
+                | _ -> ()
+        usage |> Seq.map (fun kv -> kv.Key, Set.ofSeq kv.Value) |> Map.ofSeq
+
+    /// Build a complete PDF from pages with ImageInfo. Fonts are subsetted
+    /// to only the glyphs actually referenced in the rendered ops (plus the
+    /// `.notdef` glyph and composite-glyph closure).
     let buildPdfWithImages (fonts: Map<string, Font.TrueTypeFont>) (images: Map<string, ImageInfo>) (pages: Page list) : byte[] =
         let builder = create ()
 
-        // Load fonts
-        for KeyValue(name, font) in fonts do
-            loadFontBytes builder name font.Data |> ignore
-
-        // Load images (JPEG and PNG)
-        for KeyValue(name, imgInfo) in images do
-            match imgInfo.Format with
-            | Jpeg ->
-                addJpeg builder name imgInfo.Data |> ignore
-            | Png ->
-                addPng builder name imgInfo.Data |> ignore
-
+        // Render all pages first so we can scan for glyph usage *before*
+        // committing fonts to the PDF. Page rendering depends on the
+        // TrueTypeFont map (for shaping/metrics), not on the FsPdf builder.
         let ctx = {
             Fonts = fonts
             Images = images |> Map.map (fun name _ -> name)
@@ -477,18 +501,83 @@ module PdfBuilder =
             CurrentFont = None
             CurrentFontSize = 0.0
         }
-
-        // Render each page
         let totalPages = List.length pages
+        let renderedPages =
+            pages
+            |> List.map (fun page ->
+                let geom = page.Template.Geometry
+                let ops = Render.renderPage ctx page totalPages
+                geom, ops)
+
+        // Scan ops to learn which glyphs each font actually used.
+        let usage = collectGlyphUsage (renderedPages |> List.map snd)
+
+        // Only register fonts that the rendered ops actually reference.
+        // Fonts loaded via Config but never drawn are dropped entirely.
+        // For each kept font, capture the compacting subsetter's GID remap
+        // (oldGid → newGid) so we can rewrite the content streams below.
+        let mutable remaps : Map<string, Map<int, int>> = Map.empty
+        let usedFontNames =
+            fonts
+            |> Map.toList
+            |> List.choose (fun (name, font) ->
+                match Map.tryFind name usage with
+                | Some gids when not (Set.isEmpty gids) ->
+                    let remap = loadFontBytesSubset builder name font.Data gids
+                    remaps <- remaps |> Map.add name remap
+                    Some name
+                | _ -> None)
+
+        // Apply per-font GID remaps to content-stream operands. The
+        // subsetter renumbered glyphs to 0..N-1; ops still hold the
+        // original GIDs. This walks each page's ops once, tracking the
+        // current font, and rewrites ShowTextHex / ShowTextHexWithKern
+        // operands accordingly. Fonts with an identity (empty) remap pass
+        // through unchanged.
+        let remapHex (remap: Map<int, int>) (hex: string) : string =
+            let sb = System.Text.StringBuilder(hex.Length)
+            let mutable i = 0
+            while i + 4 <= hex.Length do
+                let oldGid = System.Convert.ToInt32(hex.Substring(i, 4), 16)
+                let newGid = Map.tryFind oldGid remap |> Option.defaultValue 0
+                sb.AppendFormat("{0:X4}", newGid) |> ignore
+                i <- i + 4
+            sb.ToString()
+
+        let remapOps (ops: DrawOp list) : DrawOp list =
+            let mutable currentRemap : Map<int, int> = Map.empty
+            ops
+            |> List.map (fun op ->
+                match op with
+                | DrawOp.SetFont (name, size) ->
+                    currentRemap <- Map.tryFind name remaps |> Option.defaultValue Map.empty
+                    op
+                | DrawOp.ShowTextHex hex when not (Map.isEmpty currentRemap) ->
+                    DrawOp.ShowTextHex (remapHex currentRemap hex)
+                | DrawOp.ShowTextHexWithKern pairs when not (Map.isEmpty currentRemap) ->
+                    let remapped =
+                        pairs
+                        |> Array.map (fun (gid, kern) ->
+                            let newGid =
+                                Map.tryFind gid currentRemap |> Option.defaultValue 0
+                            newGid, kern)
+                    DrawOp.ShowTextHexWithKern remapped
+                | _ -> op)
+
+        let remappedPages =
+            renderedPages |> List.map (fun (geom, ops) -> geom, remapOps ops)
+
+        // Load images (JPEG and PNG)
+        for KeyValue(name, imgInfo) in images do
+            match imgInfo.Format with
+            | Jpeg -> addJpeg builder name imgInfo.Data |> ignore
+            | Png -> addPng builder name imgInfo.Data |> ignore
+
+        // Commit pages to the builder.
         let imageNames = images |> Map.keys |> List.ofSeq
-        for page in pages do
-            let geom = page.Template.Geometry
-            let ops = Render.renderPage ctx page totalPages
-
-            // Get font names used on this page
-            let fontNames = fonts |> Map.keys |> List.ofSeq
-
-            addPage builder (float geom.Width, float geom.Height) fontNames imageNames ops |> ignore
+        for (geom, ops) in remappedPages do
+            addPage builder (float geom.Width, float geom.Height) usedFontNames imageNames ops
+            |> ignore
 
         toBytes builder
 
