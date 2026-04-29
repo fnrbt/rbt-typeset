@@ -24,6 +24,7 @@
     <Compile Include="Document.fs" />
     <Compile Include="HtmlBuilder.fs" />
     <Compile Include="Layout.fs" />
+    <Compile Include="Core.fs" />
     <Compile Include="Render.fs" />
     <Compile Include="FontResources.fs" />
     <Compile Include="Typeset.fs" />

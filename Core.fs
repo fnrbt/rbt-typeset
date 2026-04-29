@@ -1,0 +1,410 @@
+/// Mid-level typesetting API for clients that own their document model.
+/// Most callers should use Typeset.Document and Typeset.Typeset.render; this
+/// namespace is for integrations, such as Word printing, that need staged
+/// access to shaping, line layout, page layout, and backend-neutral rendering.
+namespace Typeset.Core
+
+open Typeset
+open Typeset.Shaping
+open Typeset.Boxes
+open Typeset.Breaking
+open Typeset.Pages
+
+/// Context for staged layout operations.
+type Context = {
+    Shaper: IShaper
+    LineBreakParams: LineBreakParams
+    Hyphenate: TextToItems.HyphenationFn option
+    HangingPunctuation: BuildLines.HangingPunctuationConfig
+    Images: Map<string, ImageInfo>
+}
+
+module Context =
+    let create (shaper: IShaper) (lineWidth: float<pt>) = {
+        Shaper = shaper
+        LineBreakParams = { LineBreakParams.defaults with LineWidth = lineWidth }
+        Hyphenate = None
+        HangingPunctuation = BuildLines.HangingPunctuationConfig.disabled
+        Images = Map.empty
+    }
+
+    let withLineWidth width ctx =
+        { ctx with LineBreakParams = { ctx.LineBreakParams with LineWidth = width } }
+
+    let withLineBreakParams lineBreakParams ctx =
+        { ctx with LineBreakParams = lineBreakParams }
+
+    let withHyphenation hyphenate ctx =
+        { ctx with Hyphenate = Some hyphenate }
+
+    let withoutHyphenation ctx =
+        { ctx with Hyphenate = None }
+
+    let withHangingPunctuation config ctx =
+        { ctx with HangingPunctuation = config }
+
+    let enableHangingPunctuation ctx =
+        { ctx with HangingPunctuation = BuildLines.HangingPunctuationConfig.defaults }
+
+    let withImages images ctx =
+        { ctx with Images = images }
+
+/// Inline fragment style. This intentionally mirrors the low-level box style,
+/// while keeping font selection with the fragment for callers such as Word.
+type InlineStyle = {
+    FontName: string
+    FontSize: float<pt>
+    Color: Color option
+    Background: Color option
+    Decoration: InlineDecoration
+    Baseline: InlineBaseline
+}
+
+module InlineStyle =
+    let create fontName fontSize = {
+        FontName = fontName
+        FontSize = fontSize
+        Color = None
+        Background = None
+        Decoration = NoDecoration
+        Baseline = NormalBaseline
+    }
+
+    let toBoxStyle style = {
+        Color = style.Color
+        Background = style.Background
+        Decoration = style.Decoration
+        Baseline = style.Baseline
+    }
+
+/// Inline content that can be shaped and line-broken without using the document DSL.
+type Inline =
+    | Text of text: string * style: InlineStyle
+    | Image of name: string * width: float<pt> * height: float<pt>
+    | Rule of width: float<pt> * thickness: float<pt>
+    | FixedSpace of width: float<pt>
+
+/// Paragraph-level options for primitive line layout.
+type ParagraphOptions = {
+    Width: float<pt> option
+    Alignment: Alignment
+    FirstLineIndent: float<pt>
+    LeftIndent: float<pt>
+    RightIndent: float<pt>
+    SpaceBefore: float<pt>
+    SpaceAfter: float<pt>
+    KeepWithNext: bool
+}
+
+module ParagraphOptions =
+    let defaults = {
+        Width = None
+        Alignment = RaggedRight
+        FirstLineIndent = 0.0<pt>
+        LeftIndent = 0.0<pt>
+        RightIndent = 0.0<pt>
+        SpaceBefore = 0.0<pt>
+        SpaceAfter = 0.0<pt>
+        KeepWithNext = false
+    }
+
+/// A laid out line. Box is kept public so advanced clients can retain exact
+/// typesetting primitives and feed them into page layout or renderers.
+type Line = {
+    Box: Box
+    Width: float<pt>
+    Height: float<pt>
+    Depth: float<pt>
+    Baseline: float<pt>
+    YOffset: float<pt>
+}
+
+/// Paragraph layout result in both line form and flow-item form.
+type Paragraph = {
+    Lines: Line list
+    FlowItems: VItem list
+    Width: float<pt>
+    Height: float<pt>
+}
+
+module Layout =
+    let private styledTextBox (style: InlineStyle) (run: ShapedRun) =
+        Box.styledText (InlineStyle.toBoxStyle style) run
+
+    let private wordToHItems (ctx: Context) (style: InlineStyle) (word: string) =
+        match ctx.Hyphenate with
+        | None ->
+            [HItemBox (styledTextBox style (ctx.Shaper.Shape word style.FontName style.FontSize))]
+        | Some hyphenate ->
+            let breakPoints = hyphenate word
+            if breakPoints.IsEmpty then
+                [HItemBox (styledTextBox style (ctx.Shaper.Shape word style.FontName style.FontSize))]
+            else
+                let mutable items = []
+                let mutable lastPos = 0
+
+                for breakPos in breakPoints do
+                    let fragment = word.Substring(lastPos, breakPos - lastPos)
+                    if fragment.Length > 0 then
+                        let run = ctx.Shaper.Shape fragment style.FontName style.FontSize
+                        items <- HItemBox (styledTextBox style run) :: items
+
+                    let hyphenRun = ctx.Shaper.Shape "-" style.FontName style.FontSize
+                    items <- HItemDiscretionary (Some (styledTextBox style hyphenRun), None, None) :: items
+                    lastPos <- breakPos
+
+                let finalFragment = word.Substring(lastPos)
+                if finalFragment.Length > 0 then
+                    let run = ctx.Shaper.Shape finalFragment style.FontName style.FontSize
+                    items <- HItemBox (styledTextBox style run) :: items
+
+                List.rev items
+
+    let private textToHItems (ctx: Context) (style: InlineStyle) (text: string) =
+        if System.String.IsNullOrEmpty text then
+            []
+        else
+            let metrics = ctx.Shaper.GetMetrics style.FontName style.FontSize
+            let space = Build.spaceGlue metrics
+            let words = text.Split([|' '; '\t'|], System.StringSplitOptions.RemoveEmptyEntries)
+
+            if words.Length = 0 then
+                [HItemGlue space]
+            else
+                let startsWithSpace = System.Char.IsWhiteSpace(text.[0])
+                let endsWithSpace = System.Char.IsWhiteSpace(text.[text.Length - 1])
+
+                let wordItems =
+                    words
+                    |> Array.toList
+                    |> List.mapi (fun i word ->
+                        let shaped = wordToHItems ctx style word
+                        if i = 0 then shaped
+                        else [HItemGlue space; HItemPenalty Penalty.zero] @ shaped)
+                    |> List.concat
+
+                let withLeading = if startsWithSpace then HItemGlue space :: wordItems else wordItems
+                if endsWithSpace then withLeading @ [HItemGlue space] else withLeading
+
+    let inlineToHItems ctx fragment =
+        match fragment with
+        | Text (text, style) -> textToHItems ctx style text
+        | Image (name, width, height) -> [HItemBox (Box.image name width height)]
+        | Rule (width, thickness) -> [HItemBox (Box.hrule width thickness)]
+        | FixedSpace width -> [HItemGlue (Glue.fixedWidth width)]
+
+    let inlinesToHItems ctx fragments =
+        fragments |> List.collect (inlineToHItems ctx)
+
+    let private applyAlignment alignment items =
+        match alignment with
+        | Justified -> items
+        | RaggedRight -> TextToItems.withRaggedRight items
+        | RaggedLeft -> TextToItems.withRaggedLeft items
+        | Centered -> TextToItems.withCentered items
+
+    let private indentLines leftIndent lineBoxes =
+        if leftIndent <= 0.0<pt> then
+            lineBoxes
+        else
+            lineBoxes
+            |> List.map (function
+                | Box.HBox (items, width, height, depth) ->
+                    Box.HBox (HItemBox (Box.Kern leftIndent) :: items, width + leftIndent, height, depth)
+                | other -> other)
+
+    let paragraph (ctx: Context) (options: ParagraphOptions) (fragments: Inline list) : Paragraph =
+        let width = options.Width |> Option.defaultValue ctx.LineBreakParams.LineWidth
+        let effectiveWidth = width - options.LeftIndent - options.RightIndent
+
+        let items =
+            fragments
+            |> inlinesToHItems ctx
+            |> fun items -> if options.FirstLineIndent > 0.0<pt> then TextToItems.withIndent options.FirstLineIndent items else items
+            |> applyAlignment options.Alignment
+
+        let breakParams = { ctx.LineBreakParams with LineWidth = effectiveWidth; Alignment = options.Alignment }
+        let breakResult = KnuthPlass.breakParagraph breakParams items
+        let lineBoxes =
+            BuildLines.buildLinesWithHanging ctx.HangingPunctuation effectiveWidth breakResult
+            |> indentLines options.LeftIndent
+
+        let mutable yOffset = options.SpaceBefore
+        let lines =
+            lineBoxes
+            |> List.map (fun box ->
+                let line = {
+                    Box = box
+                    Width = Box.width box
+                    Height = Box.height box
+                    Depth = Box.depth box
+                    Baseline = yOffset + Box.height box
+                    YOffset = yOffset
+                }
+                yOffset <- yOffset + Box.totalHeight box
+                line)
+
+        let flowItems = [
+            if options.SpaceBefore > 0.0<pt> then
+                yield VItemGlue (Glue.fixedWidth options.SpaceBefore)
+            for box in lineBoxes do
+                yield VItemBox box
+            if options.SpaceAfter > 0.0<pt> then
+                yield VItemGlue (Glue.fixedWidth options.SpaceAfter)
+            if options.KeepWithNext then
+                yield VItemPenalty Penalty.infinity
+        ]
+
+        {
+            Lines = lines
+            FlowItems = flowItems
+            Width = width
+            Height = flowItems |> List.sumBy VItem.height
+        }
+
+    let pages (template: PageTemplate) (items: VItem list) : Page list =
+        PageBreaker.breakPages { PageBreakParams.defaults with Template = template } items
+
+/// Backend-neutral drawing commands emitted from positioned boxes/pages.
+type DrawCommand =
+    | DrawText of run: ShapedRun * style: Typeset.Boxes.InlineStyle * x: float<pt> * baseline: float<pt>
+    | FillRect of color: Color * x: float<pt> * y: float<pt> * width: float<pt> * height: float<pt>
+    | StrokeRect of color: Color * lineWidth: float<pt> * x: float<pt> * y: float<pt> * width: float<pt> * height: float<pt>
+    | DrawImage of name: string * x: float<pt> * y: float<pt> * width: float<pt> * height: float<pt>
+    | SaveState
+    | RestoreState
+    | Transform of a: float * b: float * c: float * d: float * e: float<pt> * f: float<pt>
+
+module Render =
+    let private rect color x y width height = FillRect (color, x, y, width, height)
+
+    let private renderTextDecoration (run: ShapedRun) (style: Typeset.Boxes.InlineStyle) x y =
+        let width = run.TotalAdvance
+        let lineColor = style.Color |> Option.defaultValue Colors.black
+        let thickness = max 0.5<pt> (run.FontSize * 0.05)
+
+        match style.Decoration with
+        | NoDecoration -> []
+        | Underline ->
+            [rect lineColor x (y - run.Descender - 1.0<pt>) width thickness]
+        | Strikethrough ->
+            [rect lineColor x (y + run.Ascender * 0.35) width thickness]
+        | UnderlineStrikethrough ->
+            [
+                rect lineColor x (y - run.Descender - 1.0<pt>) width thickness
+                rect lineColor x (y + run.Ascender * 0.35) width thickness
+            ]
+
+    let private renderStyledText (run: ShapedRun) (style: Typeset.Boxes.InlineStyle) x y =
+        let background =
+            match style.Background with
+            | Some color -> [rect color x (y - run.Descender) run.TotalAdvance (run.Ascender + run.Descender)]
+            | None -> []
+
+        let adjustedY =
+            match style.Baseline with
+            | SuperscriptBaseline -> y + run.FontSize * 0.35
+            | SubscriptBaseline -> y - run.FontSize * 0.15
+            | NormalBaseline -> y
+
+        background @ [DrawText (run, style, x, adjustedY)] @ renderTextDecoration run style x y
+
+    let rec renderBox (box: Box) (x: float<pt>) (y: float<pt>) : DrawCommand list =
+        match box with
+        | Box.Content (content, width, height, _) ->
+            match content with
+            | Typeset.Boxes.Text run -> [DrawText (run, Typeset.Boxes.InlineStyle.none, x, y)]
+            | Typeset.Boxes.StyledText (run, style) -> renderStyledText run style x y
+            | Typeset.Boxes.Rule -> [FillRect (Colors.black, x, y, width, height)]
+            | Typeset.Boxes.Image name -> [DrawImage (name, x, y, width, height)]
+
+        | Box.HBox (items, _, _, _) ->
+            let mutable currentX = x
+            let mutable commands = []
+            for item in items do
+                match item with
+                | HItemBox child ->
+                    commands <- commands @ renderBox child currentX y
+                    currentX <- currentX + Box.width child
+                | HItemGlue glue -> currentX <- currentX + glue.Width
+                | HItemPenalty _ -> ()
+                | HItemDiscretionary (_, _, Some noBreak) ->
+                    commands <- commands @ renderBox noBreak currentX y
+                    currentX <- currentX + Box.width noBreak
+                | HItemDiscretionary _ -> ()
+            commands
+
+        | Box.VBox (items, _, height, _) ->
+            let mutable currentY = y + height
+            let mutable commands = []
+            for item in items do
+                match item with
+                | VItemBox child
+                | VItemTableRow (child, _) ->
+                    currentY <- currentY - Box.height child
+                    commands <- commands @ renderBox child x currentY
+                    currentY <- currentY - Box.depth child
+                | VItemGlue glue -> currentY <- currentY - glue.Width
+                | VItemPenalty _
+                | VItemMarginNote _
+                | VItemFloat _
+                | VItemResetPageNumber _
+                | VItemSetPageFormat _ -> ()
+            commands
+
+        | Box.Kern _ -> []
+
+        | Box.Cell (content, background, borderTop, borderRight, borderBottom, borderLeft, paddingLeft, _) ->
+            let width = Box.width content
+            let height = Box.height content
+
+            let backgroundCommands =
+                match background with
+                | Some color -> [FillRect (color, x, y, width, height)]
+                | None -> []
+
+            let borderCommands = [
+                match borderTop with
+                | Some border -> yield FillRect (border.Color, x, y + height - border.Width, width, border.Width)
+                | None -> ()
+                match borderBottom with
+                | Some border -> yield FillRect (border.Color, x, y, width, border.Width)
+                | None -> ()
+                match borderLeft with
+                | Some border -> yield FillRect (border.Color, x, y, border.Width, height)
+                | None -> ()
+                match borderRight with
+                | Some border -> yield FillRect (border.Color, x + width - border.Width, y, border.Width, height)
+                | None -> ()
+            ]
+
+            backgroundCommands @ borderCommands @ renderBox content (x + paddingLeft) y
+
+        | Box.Rotated (content, angleDeg) ->
+            let angleRad = angleDeg * System.Math.PI / 180.0
+            let cosA = cos angleRad
+            let sinA = sin angleRad
+            let contentWidth = Box.width content
+            let contentHeight = Box.height content + Box.depth content
+            let boxWidth = Box.width box
+            let boxHeight = Box.height box
+            let centerX = x + boxWidth / 2.0
+            let centerY = y + boxHeight / 2.0
+
+            [
+                SaveState
+                Transform (
+                    cosA, sinA, -sinA, cosA,
+                    centerX - cosA * (contentWidth / 2.0) + sinA * (contentHeight / 2.0),
+                    centerY - sinA * (contentWidth / 2.0) - cosA * (contentHeight / 2.0)
+                )
+            ] @ renderBox content 0.0<pt> 0.0<pt> @ [RestoreState]
+
+    let renderPositionedBox (box: PositionedBox) =
+        renderBox box.Box box.X box.Y
+
+    let renderPage (page: Page) : DrawCommand list =
+        page.Content |> List.collect renderPositionedBox
+
+    let renderPages (pages: Page list) : DrawCommand list list =
+        pages |> List.map renderPage
