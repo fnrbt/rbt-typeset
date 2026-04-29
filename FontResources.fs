@@ -19,17 +19,29 @@ module FontResources =
         stream.Read(bytes, 0, bytes.Length) |> ignore
         bytes
 
+    /// Load Inter Regular font bytes
+    let interRegularBytes () = loadResource "Inter-Regular.ttf"
+
+    /// Load Inter Bold font bytes
+    let interBoldBytes () = loadResource "Inter-Bold.ttf"
+
+    /// Load Inter Italic font bytes
+    let interItalicBytes () = loadResource "Inter-Italic.ttf"
+
+    /// Load Inter Bold Italic font bytes
+    let interBoldItalicBytes () = loadResource "Inter-BoldItalic.ttf"
+
     /// Load Inter Regular font
-    let interRegular () = Font.parseTrueType (loadResource "Inter-Regular.ttf")
+    let interRegular () = Font.parseTrueType (interRegularBytes ())
 
     /// Load Inter Bold font
-    let interBold () = Font.parseTrueType (loadResource "Inter-Bold.ttf")
+    let interBold () = Font.parseTrueType (interBoldBytes ())
 
     /// Load Inter Italic font
-    let interItalic () = Font.parseTrueType (loadResource "Inter-Italic.ttf")
+    let interItalic () = Font.parseTrueType (interItalicBytes ())
 
     /// Load Inter Bold Italic font
-    let interBoldItalic () = Font.parseTrueType (loadResource "Inter-BoldItalic.ttf")
+    let interBoldItalic () = Font.parseTrueType (interBoldItalicBytes ())
 
     /// Get all Inter fonts as a map suitable for FsPdfShaper
     let interFonts () : Map<string, Font.TrueTypeFont> =
