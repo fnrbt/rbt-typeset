@@ -396,6 +396,11 @@ module Render =
 module PdfBuilder =
     open FsPdf.Doc
 
+    let private drawingContext fonts images : Typeset.Drawing.Pdf.Context = {
+        Fonts = fonts
+        Images = images |> Map.map (fun name _ -> name)
+    }
+
     /// Walk a list of DrawOp lists and accumulate, per font name, the set of
     /// glyph IDs referenced. We track the current font as we traverse so
     /// each ShowTextHex/ShowTextHexWithKern op gets attributed correctly.
@@ -427,37 +432,19 @@ module PdfBuilder =
                 | _ -> ()
         usage |> Seq.map (fun kv -> kv.Key, Set.ofSeq kv.Value) |> Map.ofSeq
 
-    /// Build a complete PDF from pages with ImageInfo. Fonts are subsetted
-    /// to only the glyphs actually referenced in the rendered ops (plus the
-    /// `.notdef` glyph and composite-glyph closure).
-    let buildPdfWithImages (fonts: Map<string, Font.TrueTypeFont>) (images: Map<string, ImageInfo>) (pages: Page list) : byte[] =
+    /// Build a complete PDF from already-rendered drawing pages. Fonts are
+    /// subsetted to only the glyphs actually referenced after PDF lowering.
+    let buildPdfWithImagesFromDrawingPages (fonts: Map<string, Font.TrueTypeFont>) (images: Map<string, ImageInfo>) (drawingPages: (PageGeometry * Typeset.Drawing.DrawCommand list) list) : byte[] =
         let builder = create ()
+        let drawingCtx = drawingContext fonts images
 
-        // Render all pages first so we can scan for glyph usage *before*
-        // committing fonts to the PDF. Page rendering depends on the
-        // TrueTypeFont map (for shaping/metrics), not on the FsPdf builder.
-        let ctx = {
-            Fonts = fonts
-            Images = images |> Map.map (fun name _ -> name)
-            FillColor = Color.black
-            CurrentFont = None
-            CurrentFontSize = 0.0
-        }
-        let totalPages = List.length pages
         let renderedPages =
-            pages
-            |> List.map (fun page ->
-                let geom = page.Template.Geometry
-                let ops = Render.renderPage ctx page totalPages
-                geom, ops)
+            drawingPages
+            |> List.map (fun (geom, commands) ->
+                geom, Typeset.Drawing.Pdf.toDrawOpList drawingCtx commands)
 
-        // Scan ops to learn which glyphs each font actually used.
         let usage = collectGlyphUsage (renderedPages |> List.map snd)
 
-        // Only register fonts that the rendered ops actually reference.
-        // Fonts loaded via Config but never drawn are dropped entirely.
-        // For each kept font, capture the compacting subsetter's GID remap
-        // (oldGid → newGid) so we can rewrite the content streams below.
         let mutable remaps : Map<string, Map<int, int>> = Map.empty
         let usedFontNames =
             fonts
@@ -470,12 +457,6 @@ module PdfBuilder =
                     Some name
                 | _ -> None)
 
-        // Apply per-font GID remaps to content-stream operands. The
-        // subsetter renumbered glyphs to 0..N-1; ops still hold the
-        // original GIDs. This walks each page's ops once, tracking the
-        // current font, and rewrites ShowTextHex / ShowTextHexWithKern
-        // operands accordingly. Fonts with an identity (empty) remap pass
-        // through unchanged.
         let remapHex (remap: Map<int, int>) (hex: string) : string =
             let sb = System.Text.StringBuilder(hex.Length)
             let mutable i = 0
@@ -491,7 +472,7 @@ module PdfBuilder =
             ops
             |> List.map (fun op ->
                 match op with
-                | DrawOp.SetFont (name, size) ->
+                | DrawOp.SetFont (name, _) ->
                     currentRemap <- Map.tryFind name remaps |> Option.defaultValue Map.empty
                     op
                 | DrawOp.ShowTextHex hex when not (Map.isEmpty currentRemap) ->
@@ -500,8 +481,7 @@ module PdfBuilder =
                     let remapped =
                         pairs
                         |> Array.map (fun (gid, kern) ->
-                            let newGid =
-                                Map.tryFind gid currentRemap |> Option.defaultValue 0
+                            let newGid = Map.tryFind gid currentRemap |> Option.defaultValue 0
                             newGid, kern)
                     DrawOp.ShowTextHexWithKern remapped
                 | _ -> op)
@@ -509,19 +489,37 @@ module PdfBuilder =
         let remappedPages =
             renderedPages |> List.map (fun (geom, ops) -> geom, remapOps ops)
 
-        // Load images (JPEG and PNG)
         for KeyValue(name, imgInfo) in images do
             match imgInfo.Format with
             | Jpeg -> addJpeg builder name imgInfo.Data |> ignore
             | Png -> addPng builder name imgInfo.Data |> ignore
 
-        // Commit pages to the builder.
         let imageNames = images |> Map.keys |> List.ofSeq
         for (geom, ops) in remappedPages do
             addPage builder (float geom.Width, float geom.Height) usedFontNames imageNames ops
             |> ignore
 
         toBytes builder
+
+    /// Build a complete PDF from pages with ImageInfo. Fonts are subsetted
+    /// to only the glyphs actually referenced in the rendered ops (plus the
+    /// `.notdef` glyph and composite-glyph closure).
+    let buildPdfWithImages (fonts: Map<string, Font.TrueTypeFont>) (images: Map<string, ImageInfo>) (pages: Page list) : byte[] =
+        let ctx = {
+            Fonts = fonts
+            Images = images |> Map.map (fun name _ -> name)
+            FillColor = Color.black
+            CurrentFont = None
+            CurrentFontSize = 0.0
+        }
+        let totalPages = List.length pages
+        let drawingPages =
+            pages
+            |> List.map (fun page ->
+                let geom = page.Template.Geometry
+                let commands = Render.renderPageDrawing ctx page totalPages
+                geom, commands)
+        buildPdfWithImagesFromDrawingPages fonts images drawingPages
 
     /// Build a complete PDF from pages (legacy, byte[] images)
     let buildPdf (fonts: Map<string, Font.TrueTypeFont>) (images: Map<string, byte[]>) (pages: Page list) : byte[] =
