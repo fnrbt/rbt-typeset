@@ -96,10 +96,30 @@ let private rejectsMalformedPayloads () =
     let trailing = Array.append bytes [| 0uy |]
     assertThrows<InvalidDataException> "Trailing bytes should fail" (fun () -> decode trailing |> ignore)
 
+let private rendersPdf () =
+    let doc = {
+        Version = 1
+        Page = Defaults.page
+        Assets = []
+        Blocks = [
+            Paragraph {
+                Alignment = Left
+                SpaceBefore = pt 0.0
+                SpaceAfter = pt 6.0
+                LeftIndent = pt 0.0
+                RightIndent = pt 0.0
+                Inlines = [ Text ("Rendered from the stable wire model.", Defaults.textStyle) ]
+            }
+        ]
+    }
+    let pdf = Render.toPdfBytes doc
+    assertTrue "Wire renderer should produce a PDF header" (pdf.Length > 4 && pdf.[0..3] = [| byte '%'; byte 'P'; byte 'D'; byte 'F' |])
+
 [<EntryPoint>]
 let main _ =
     stableRoundtrip ()
     canonicalAssetOrder ()
     rejectsUnsupportedEncodeVersion ()
     rejectsMalformedPayloads ()
+    rendersPdf ()
     0
