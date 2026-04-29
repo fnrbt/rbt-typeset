@@ -9,6 +9,7 @@ open Typeset.Shaping
 open Typeset.Boxes
 open Typeset.Breaking
 open Typeset.Pages
+open Typeset.Drawing
 
 /// Context for staged layout operations.
 type Context = {
@@ -266,17 +267,10 @@ module Layout =
         PageBreaker.breakPages { PageBreakParams.defaults with Template = template } items
 
 /// Backend-neutral drawing commands emitted from positioned boxes/pages.
-type DrawCommand =
-    | DrawText of run: ShapedRun * style: Typeset.Boxes.InlineStyle * x: float<pt> * baseline: float<pt>
-    | FillRect of color: Color * x: float<pt> * y: float<pt> * width: float<pt> * height: float<pt>
-    | StrokeRect of color: Color * lineWidth: float<pt> * x: float<pt> * y: float<pt> * width: float<pt> * height: float<pt>
-    | DrawImage of name: string * x: float<pt> * y: float<pt> * width: float<pt> * height: float<pt>
-    | SaveState
-    | RestoreState
-    | Transform of a: float * b: float * c: float * d: float * e: float<pt> * f: float<pt>
+type DrawCommand = Typeset.Drawing.DrawCommand
 
 module Render =
-    let private rect color x y width height = FillRect (color, x, y, width, height)
+    let private rect color x y width height = Draw.fillRect color x y width height
 
     let private renderTextDecoration (run: ShapedRun) (style: Typeset.Boxes.InlineStyle) x y =
         let width = run.TotalAdvance
@@ -307,16 +301,16 @@ module Render =
             | SubscriptBaseline -> y - run.FontSize * 0.15
             | NormalBaseline -> y
 
-        background @ [DrawText (run, style, x, adjustedY)] @ renderTextDecoration run style x y
+        background @ [DrawCommand.DrawText (run, style, x, adjustedY)] @ renderTextDecoration run style x y
 
     let rec renderBox (box: Box) (x: float<pt>) (y: float<pt>) : DrawCommand list =
         match box with
         | Box.Content (content, width, height, _) ->
             match content with
-            | Typeset.Boxes.Text run -> [DrawText (run, Typeset.Boxes.InlineStyle.none, x, y)]
+            | Typeset.Boxes.Text run -> [DrawCommand.DrawText (run, Typeset.Boxes.InlineStyle.none, x, y)]
             | Typeset.Boxes.StyledText (run, style) -> renderStyledText run style x y
-            | Typeset.Boxes.Rule -> [FillRect (Colors.black, x, y, width, height)]
-            | Typeset.Boxes.Image name -> [DrawImage (name, x, y, width, height)]
+            | Typeset.Boxes.Rule -> [Draw.fillRect Colors.black x y width height]
+            | Typeset.Boxes.Image name -> [Draw.image name x y width height]
 
         | Box.HBox (items, _, _, _) ->
             let mutable currentX = x
@@ -360,21 +354,21 @@ module Render =
 
             let backgroundCommands =
                 match background with
-                | Some color -> [FillRect (color, x, y, width, height)]
+                | Some color -> [Draw.fillRect color x y width height]
                 | None -> []
 
             let borderCommands = [
                 match borderTop with
-                | Some border -> yield FillRect (border.Color, x, y + height - border.Width, width, border.Width)
+                | Some border -> yield Draw.fillRect border.Color x (y + height - border.Width) width border.Width
                 | None -> ()
                 match borderBottom with
-                | Some border -> yield FillRect (border.Color, x, y, width, border.Width)
+                | Some border -> yield Draw.fillRect border.Color x y width border.Width
                 | None -> ()
                 match borderLeft with
-                | Some border -> yield FillRect (border.Color, x, y, border.Width, height)
+                | Some border -> yield Draw.fillRect border.Color x y border.Width height
                 | None -> ()
                 match borderRight with
-                | Some border -> yield FillRect (border.Color, x + width - border.Width, y, border.Width, height)
+                | Some border -> yield Draw.fillRect border.Color (x + width - border.Width) y border.Width height
                 | None -> ()
             ]
 
@@ -392,13 +386,16 @@ module Render =
             let centerY = y + boxHeight / 2.0
 
             [
-                SaveState
-                Transform (
-                    cosA, sinA, -sinA, cosA,
-                    centerX - cosA * (contentWidth / 2.0) + sinA * (contentHeight / 2.0),
-                    centerY - sinA * (contentWidth / 2.0) - cosA * (contentHeight / 2.0)
-                )
-            ] @ renderBox content 0.0<pt> 0.0<pt> @ [RestoreState]
+                DrawCommand.SaveState
+                DrawCommand.Transform {
+                    A = cosA
+                    B = sinA
+                    C = -sinA
+                    D = cosA
+                    E = centerX - cosA * (contentWidth / 2.0) + sinA * (contentHeight / 2.0)
+                    F = centerY - sinA * (contentWidth / 2.0) - cosA * (contentHeight / 2.0)
+                }
+            ] @ renderBox content 0.0<pt> 0.0<pt> @ [DrawCommand.RestoreState]
 
     let renderPositionedBox (box: PositionedBox) =
         renderBox box.Box box.X box.Y
