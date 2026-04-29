@@ -34,10 +34,18 @@ module Render =
         Leading = None
     }
 
+    let private toParagraphTextStyle (style: Wire.TextStyle) : Styles.TextStyle = {
+        FontName = style.FontName
+        FontSize = toPt style.FontSize
+        Color = style.Color |> Option.map toColor |> Option.defaultValue Typeset.Colors.black
+        Tracking = 0.0<pt>
+        Leading = None
+    }
+
     let private toParagraphStyle (para: Wire.Paragraph) =
         let textStyle =
             para.Inlines
-            |> List.tryPick (function Wire.Text (_, style) -> Some (toTextStyle style) | _ -> None)
+            |> List.tryPick (function Wire.Text (_, style) -> Some (toParagraphTextStyle style) | _ -> None)
             |> Option.defaultValue DefaultStyles.bodyText
         Some {
             DefaultStyles.body with
@@ -49,8 +57,26 @@ module Render =
                 SpaceAfter = toPt para.SpaceAfter
         }
 
+    let private toSpanStyle (style: Wire.TextStyle) : SpanStyle = {
+        Bold = style.Bold
+        Italic = style.Italic
+        Color = style.Color |> Option.map toColor
+        Background = style.Background |> Option.map toColor
+        Decoration =
+            match style.Decoration with
+            | Wire.NoDecoration -> TextDecoration.NoDecoration
+            | Wire.Underline -> TextDecoration.Underline
+            | Wire.Strikethrough -> TextDecoration.Strikethrough
+            | Wire.UnderlineStrikethrough -> TextDecoration.UnderlineStrikethrough
+        Baseline =
+            match style.Baseline with
+            | Wire.NormalBaseline -> BaselineShift.Normal
+            | Wire.SuperscriptBaseline -> BaselineShift.Superscript
+            | Wire.SubscriptBaseline -> BaselineShift.Subscript
+    }
+
     let private toSpan = function
-        | Wire.Text (text, style) -> Some (TextSpan.Styled (toTextStyle style, text))
+        | Wire.Text (text, style) -> Some (TextSpan.Span (toSpanStyle style, text))
         | Wire.InlineImage _ -> None
 
     let private paragraphToElements (para: Wire.Paragraph) : Element list =
@@ -123,11 +149,15 @@ module Render =
             "Helvetica", Typeset.Typeset.FontBytes (FontResources.interRegularBytes ())
             "Helvetica-Bold", Typeset.Typeset.FontBytes (FontResources.interBoldBytes ())
             "Helvetica-Italic", Typeset.Typeset.FontBytes (FontResources.interItalicBytes ())
+            "Helvetica-Oblique", Typeset.Typeset.FontBytes (FontResources.interItalicBytes ())
             "Helvetica-BoldItalic", Typeset.Typeset.FontBytes (FontResources.interBoldItalicBytes ())
+            "Helvetica-BoldOblique", Typeset.Typeset.FontBytes (FontResources.interBoldItalicBytes ())
             "Inter", Typeset.Typeset.FontBytes (FontResources.interRegularBytes ())
             "Inter-Bold", Typeset.Typeset.FontBytes (FontResources.interBoldBytes ())
             "Inter-Italic", Typeset.Typeset.FontBytes (FontResources.interItalicBytes ())
+            "Inter-Oblique", Typeset.Typeset.FontBytes (FontResources.interItalicBytes ())
             "Inter-BoldItalic", Typeset.Typeset.FontBytes (FontResources.interBoldItalicBytes ())
+            "Inter-BoldOblique", Typeset.Typeset.FontBytes (FontResources.interBoldItalicBytes ())
         ]
 
     let private addAsset (config: Typeset.Typeset.Config) (asset: Wire.Asset) =
