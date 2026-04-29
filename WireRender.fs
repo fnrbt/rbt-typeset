@@ -53,6 +53,18 @@ module Render =
         | Wire.Text (text, style) -> Some (TextSpan.Styled (toTextStyle style, text))
         | Wire.InlineImage _ -> None
 
+    let private paragraphToElements (para: Wire.Paragraph) : Element list =
+        let textSpans = para.Inlines |> List.choose toSpan
+        let textElements =
+            if List.isEmpty textSpans then []
+            else [RichParagraph (textSpans, toParagraphStyle para)]
+        let imageElements =
+            para.Inlines
+            |> List.choose (function
+                | Wire.InlineImage (assetId, width, _) -> Some (Image (assetId, Fixed (toPt width), None))
+                | Wire.Text _ -> None)
+        textElements @ imageElements
+
     let private toBorder (stroke: Wire.StrokeStyle) : Typeset.BorderStyle = {
         Color = toColor stroke.Color
         Width = toPt stroke.Width
@@ -71,17 +83,15 @@ module Render =
             PaddingLeft = toPt style.PaddingLeft
     }
 
-    let rec private toElement (block: Wire.Block) : Element =
+    let rec private toElements (block: Wire.Block) : Element list =
         match block with
-        | Wire.Paragraph para ->
-            let spans = para.Inlines |> List.choose toSpan
-            RichParagraph (spans, toParagraphStyle para)
-        | Wire.Table table -> Table (toTable table)
-        | Wire.ImageBlock (assetId, width, _) -> Image (assetId, Fixed (toPt width), None)
+        | Wire.Paragraph para -> paragraphToElements para
+        | Wire.Table table -> [Table (toTable table)]
+        | Wire.ImageBlock (assetId, width, _) -> [Image (assetId, Fixed (toPt width), None)]
         | Wire.DrawingBlock _ -> invalidOp "Typeset wire drawing blocks are not supported by the flow renderer yet"
 
     and private toCell (cell: Wire.TableCell) : Document.TableCell = {
-        Content = cell.Blocks |> List.map toElement
+        Content = cell.Blocks |> List.collect toElements
         ColSpan = 1
         RowSpan = 1
         Style = Some (toCellStyle cell.Style)
@@ -132,7 +142,7 @@ module Render =
     let toTypesetDocument (doc: Wire.Document) : Document.Document = {
         Document.empty with
             PageTemplate = toPageTemplate doc.Page
-            Elements = doc.Blocks |> List.map toElement
+            Elements = doc.Blocks |> List.collect toElements
     }
 
     let toConfig (doc: Wire.Document) : Typeset.Typeset.Config =

@@ -115,6 +115,26 @@ let private rendersPdf () =
     let pdf = Render.toPdfBytes doc
     assertTrue "Wire renderer should produce a PDF header" (pdf.Length > 4 && pdf.[0..3] = [| byte '%'; byte 'P'; byte 'D'; byte 'F' |])
 
+let private rendersInlineImageParagraph () =
+    let png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8/5+hnoEIwDiqkL4KAejfB/hZGqLkAAAAAElFTkSuQmCC")
+    let doc = {
+        Version = 1
+        Page = Defaults.page
+        Assets = [ { Id = "img-a"; Kind = Png; Data = png } ]
+        Blocks = [
+            Paragraph {
+                Alignment = Left
+                SpaceBefore = pt 0.0
+                SpaceAfter = pt 6.0
+                LeftIndent = pt 0.0
+                RightIndent = pt 0.0
+                Inlines = [ InlineImage ("img-a", pt 28.0, pt 28.0) ]
+            }
+        ]
+    }
+    let pdf = Render.toPdfBytes doc
+    assertTrue "Wire renderer should preserve image-only paragraphs" (pdf.Length > 4 && pdf.[0..3] = [| byte '%'; byte 'P'; byte 'D'; byte 'F' |])
+
 [<EntryPoint>]
 let main _ =
     stableRoundtrip ()
@@ -122,4 +142,5 @@ let main _ =
     rejectsUnsupportedEncodeVersion ()
     rejectsMalformedPayloads ()
     rendersPdf ()
+    rendersInlineImageParagraph ()
     0
