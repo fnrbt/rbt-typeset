@@ -1,0 +1,105 @@
+module Program
+
+open System
+open System.IO
+open Typeset.Wire
+open Typeset.Wire.Codec
+
+let private assertTrue message condition =
+    if not condition then failwith message
+
+let private assertThrows<'exn when 'exn :> exn> message action =
+    try
+        action ()
+        failwith message
+    with
+    | :? 'exn -> ()
+
+let private pt = Length.ofPoints
+
+let private sampleDoc assets =
+    let blue = Color.rgb 40 80 160
+    let red = Color.rgb 180 32 40
+    let stroke = { Defaults.stroke blue (pt 1.25) with Dash = [ pt 2.0; pt 1.0 ]; DashOffset = pt 0.5 }
+    let textStyle = { Defaults.textStyle with FontName = "Inter"; FontSize = pt 12.5; Bold = true; Color = Some blue }
+    let paragraph = {
+        Alignment = Justify
+        SpaceBefore = pt 6.0
+        SpaceAfter = pt 8.0
+        LeftIndent = pt 12.0
+        RightIndent = pt 3.0
+        Inlines = [ Text ("Hello wire", textStyle); InlineImage ("img-a", pt 24.0, pt 16.0) ]
+    }
+    let cell = {
+        Style = { Defaults.cellStyle with Background = Some (Color.rgba 240 240 240 255); BorderBottom = Some stroke; PaddingLeft = pt 5.0 }
+        Blocks = [ Paragraph paragraph ]
+    }
+    let table = {
+        Columns = [ pt 120.0; pt 240.0 ]
+        HeaderRows = [ [ cell; cell ] ]
+        BodyRows = [ [ cell; cell ] ]
+        FooterRows = []
+    }
+    let drawing = {
+        Width = pt 300.0
+        Height = pt 100.0
+        Commands = [
+            SaveState
+            FillRect (red, { X = pt 0.0; Y = pt 0.0; Width = pt 20.0; Height = pt 10.0 })
+            StrokePath (stroke, [ MoveTo { X = pt 0.0; Y = pt 0.0 }; LineTo { X = pt 30.0; Y = pt 20.0 }; ClosePath ])
+            Transform (1000000L, 0L, 0L, 1000000L, pt 10.0, pt 12.0)
+            DrawImage ("img-a", { X = pt 30.0; Y = pt 5.0; Width = pt 40.0; Height = pt 30.0 })
+            RestoreState
+        ]
+    }
+    {
+        Version = 1
+        Page = { Defaults.page with MarginTop = pt 36.0 }
+        Assets = assets
+        Blocks = [ Paragraph paragraph; Table table; ImageBlock ("img-a", pt 64.0, pt 32.0); DrawingBlock drawing ]
+    }
+
+let private canonicalAssetOrder () =
+    let doc = sampleDoc [
+        { Id = "z-font"; Kind = Font; Data = [| 9uy; 9uy |] }
+        { Id = "img-a"; Kind = Png; Data = [| 1uy; 2uy; 3uy |] }
+    ]
+    let bytes = encode doc
+    let decoded = decode bytes
+    assertTrue "Assets should decode in canonical Id order" (decoded.Assets |> List.map _.Id = [ "img-a"; "z-font" ])
+    assertTrue "Canonical asset order should be byte-stable" (bytes = encode decoded)
+
+let private stableRoundtrip () =
+    let doc = sampleDoc [ { Id = "img-a"; Kind = Png; Data = [| 1uy; 2uy; 3uy |] } ]
+    let first = encode doc
+    let decoded = decode first
+    let second = encode decoded
+    assertTrue "Roundtrip should be byte-identical" (first = second)
+    assertTrue "roundtripStable should report true" (roundtripStable doc)
+
+let private rejectsUnsupportedEncodeVersion () =
+    let doc = sampleDoc []
+    assertThrows<ArgumentException> "Unsupported encode version should fail" (fun () -> encode { doc with Version = 2 } |> ignore)
+
+let private rejectsMalformedPayloads () =
+    let doc = sampleDoc []
+    let bytes = encode doc
+    let badMagic = Array.copy bytes
+    badMagic.[4] <- byte 'X'
+    assertThrows<InvalidDataException> "Bad magic should fail" (fun () -> decode badMagic |> ignore)
+
+    let badVersion = Array.copy bytes
+    // Header is a length-prefixed magic byte array: 4-byte length + 8-byte magic + 4-byte version.
+    badVersion.[15] <- 2uy
+    assertThrows<InvalidDataException> "Unsupported decode version should fail" (fun () -> decode badVersion |> ignore)
+
+    let trailing = Array.append bytes [| 0uy |]
+    assertThrows<InvalidDataException> "Trailing bytes should fail" (fun () -> decode trailing |> ignore)
+
+[<EntryPoint>]
+let main _ =
+    stableRoundtrip ()
+    canonicalAssetOrder ()
+    rejectsUnsupportedEncodeVersion ()
+    rejectsMalformedPayloads ()
+    0

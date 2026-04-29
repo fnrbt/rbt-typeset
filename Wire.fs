@@ -1,0 +1,485 @@
+/// Deterministic binary wire format for Typeset print payloads.
+namespace Typeset.Wire
+
+open System
+open System.IO
+open System.Text
+
+[<Measure>] type upt
+
+type Length = int64<upt>
+
+type Color = { R: byte; G: byte; B: byte; A: byte }
+
+type Page = {
+    Width: Length
+    Height: Length
+    MarginTop: Length
+    MarginRight: Length
+    MarginBottom: Length
+    MarginLeft: Length
+}
+
+type AssetKind =
+    | Png
+    | Jpeg
+    | Font
+
+type Asset = {
+    Id: string
+    Kind: AssetKind
+    Data: byte[]
+}
+
+type Decoration =
+    | NoDecoration
+    | Underline
+    | Strikethrough
+    | UnderlineStrikethrough
+
+type Baseline =
+    | NormalBaseline
+    | SuperscriptBaseline
+    | SubscriptBaseline
+
+type TextStyle = {
+    FontName: string
+    FontSize: Length
+    Bold: bool
+    Italic: bool
+    Color: Color option
+    Background: Color option
+    Decoration: Decoration
+    Baseline: Baseline
+}
+
+type Inline =
+    | Text of text: string * style: TextStyle
+    | InlineImage of assetId: string * width: Length * height: Length
+
+type Alignment =
+    | Left
+    | Center
+    | Right
+    | Justify
+
+type Paragraph = {
+    Alignment: Alignment
+    SpaceBefore: Length
+    SpaceAfter: Length
+    LeftIndent: Length
+    RightIndent: Length
+    Inlines: Inline list
+}
+
+type StrokeStyle = {
+    Color: Color
+    Width: Length
+    Dash: Length list
+    DashOffset: Length
+}
+
+type CellStyle = {
+    Background: Color option
+    BorderTop: StrokeStyle option
+    BorderRight: StrokeStyle option
+    BorderBottom: StrokeStyle option
+    BorderLeft: StrokeStyle option
+    PaddingTop: Length
+    PaddingRight: Length
+    PaddingBottom: Length
+    PaddingLeft: Length
+}
+
+type TableCell = {
+    Style: CellStyle
+    Blocks: Block list
+}
+
+and TableRow = TableCell list
+
+and Table = {
+    Columns: Length list
+    HeaderRows: TableRow list
+    BodyRows: TableRow list
+    FooterRows: TableRow list
+}
+
+and Point = { X: Length; Y: Length }
+
+and Rect = { X: Length; Y: Length; Width: Length; Height: Length }
+
+and PathSegment =
+    | MoveTo of Point
+    | LineTo of Point
+    | CubicTo of control1: Point * control2: Point * point: Point
+    | ClosePath
+
+and FillRule =
+    | NonZero
+    | EvenOdd
+
+and DrawingCommand =
+    | FillRect of color: Color * rect: Rect
+    | StrokeRect of style: StrokeStyle * rect: Rect
+    | FillPath of color: Color * fillRule: FillRule * path: PathSegment list
+    | StrokePath of style: StrokeStyle * path: PathSegment list
+    | DrawImage of assetId: string * rect: Rect
+    | SaveState
+    | RestoreState
+    | Transform of a: int64 * b: int64 * c: int64 * d: int64 * e: Length * f: Length
+
+and DrawingBlock = {
+    Width: Length
+    Height: Length
+    Commands: DrawingCommand list
+}
+
+and Block =
+    | Paragraph of Paragraph
+    | Table of Table
+    | ImageBlock of assetId: string * width: Length * height: Length
+    | DrawingBlock of DrawingBlock
+
+type Document = {
+    Version: int
+    Page: Page
+    Assets: Asset list
+    Blocks: Block list
+}
+
+module Length =
+    let private scale = 1000.0
+    let ofPoints (points: float) : Length = int64 (Math.Round(points * scale, MidpointRounding.AwayFromZero)) * 1L<upt>
+    let toPoints (value: Length) = float (int64 value) / scale
+
+module Color =
+    let rgba r g b a = { R = byte r; G = byte g; B = byte b; A = byte a }
+    let rgb r g b = rgba r g b 255
+
+module Defaults =
+    let page = {
+        Width = Length.ofPoints 595.0
+        Height = Length.ofPoints 842.0
+        MarginTop = Length.ofPoints 72.0
+        MarginRight = Length.ofPoints 72.0
+        MarginBottom = Length.ofPoints 72.0
+        MarginLeft = Length.ofPoints 72.0
+    }
+
+    let textStyle = {
+        FontName = "Helvetica"
+        FontSize = Length.ofPoints 11.0
+        Bold = false
+        Italic = false
+        Color = Some (Color.rgb 0 0 0)
+        Background = None
+        Decoration = NoDecoration
+        Baseline = NormalBaseline
+    }
+
+    let stroke color width = { Color = color; Width = width; Dash = []; DashOffset = 0L<upt> }
+
+    let cellStyle = {
+        Background = None
+        BorderTop = None
+        BorderRight = None
+        BorderBottom = None
+        BorderLeft = None
+        PaddingTop = Length.ofPoints 4.0
+        PaddingRight = Length.ofPoints 4.0
+        PaddingBottom = Length.ofPoints 4.0
+        PaddingLeft = Length.ofPoints 4.0
+    }
+
+module Codec =
+    let private magic = Encoding.ASCII.GetBytes("TSETWIRE")
+    let private formatVersion = 1
+
+    type private Writer() =
+        let stream = new MemoryStream()
+        member _.Byte(value: int) = stream.WriteByte(byte value)
+        member _.Bool(value: bool) = stream.WriteByte(if value then 1uy else 0uy)
+        member _.Int32(value: int) =
+            stream.WriteByte(byte ((value >>> 24) &&& 0xff))
+            stream.WriteByte(byte ((value >>> 16) &&& 0xff))
+            stream.WriteByte(byte ((value >>> 8) &&& 0xff))
+            stream.WriteByte(byte (value &&& 0xff))
+        member _.Int64(value: int64) =
+            for shift in [56; 48; 40; 32; 24; 16; 8; 0] do
+                stream.WriteByte(byte ((value >>> shift) &&& 0xffL))
+        member this.Length(value: Length) = this.Int64(int64 value)
+        member this.String(value: string) =
+            let bytes = Encoding.UTF8.GetBytes(value)
+            this.Int32(bytes.Length)
+            stream.Write(bytes, 0, bytes.Length)
+        member this.Bytes(bytes: byte[]) =
+            this.Int32(bytes.Length)
+            stream.Write(bytes, 0, bytes.Length)
+        member _.ToArray() = stream.ToArray()
+
+    let private invalidData message = raise (InvalidDataException message)
+
+    type private Reader(bytes: byte[]) =
+        let mutable offset = 0
+        member _.Byte() =
+            if offset >= bytes.Length then invalidData "Unexpected end of Typeset wire payload"
+            let value = int bytes.[offset]
+            offset <- offset + 1
+            value
+        member this.Bool() =
+            match this.Byte() with
+            | 0 -> false
+            | 1 -> true
+            | value -> invalidData (sprintf "Invalid bool tag %d" value)
+        member _.Int32() =
+            if offset + 4 > bytes.Length then invalidData "Unexpected end of Typeset wire payload"
+            let value =
+                (int bytes.[offset] <<< 24) |||
+                (int bytes.[offset + 1] <<< 16) |||
+                (int bytes.[offset + 2] <<< 8) |||
+                int bytes.[offset + 3]
+            offset <- offset + 4
+            value
+        member _.Int64() =
+            if offset + 8 > bytes.Length then invalidData "Unexpected end of Typeset wire payload"
+            let mutable value = 0L
+            for i in 0 .. 7 do value <- (value <<< 8) ||| int64 bytes.[offset + i]
+            offset <- offset + 8
+            value
+        member this.Length() : Length = this.Int64() * 1L<upt>
+        member this.String() =
+            let len = this.Int32()
+            if len < 0 || offset + len > bytes.Length then invalidData "Invalid Typeset wire string length"
+            let value = Encoding.UTF8.GetString(bytes, offset, len)
+            offset <- offset + len
+            value
+        member this.Bytes() =
+            let len = this.Int32()
+            if len < 0 || offset + len > bytes.Length then invalidData "Invalid Typeset wire byte array length"
+            let value = Array.zeroCreate<byte> len
+            Buffer.BlockCopy(bytes, offset, value, 0, len)
+            offset <- offset + len
+            value
+        member _.Done = offset = bytes.Length
+
+    let private invalidTag name value = invalidData (sprintf "Invalid %s tag %d" name value)
+
+    let private writeList (w: Writer) write items =
+        w.Int32(List.length items)
+        items |> List.iter write
+
+    let private readList (r: Reader) read =
+        let count = r.Int32()
+        if count < 0 then invalidData "Invalid negative Typeset wire list length"
+        [ for _ in 1 .. count -> read () ]
+
+    let private writeOption (w: Writer) write value =
+        match value with
+        | None -> w.Byte 0
+        | Some v -> w.Byte 1; write v
+
+    let private readOption (r: Reader) read =
+        match r.Byte() with
+        | 0 -> None
+        | 1 -> Some (read ())
+        | value -> invalidTag "option" value
+
+    let private writeColor (w: Writer) (color: Color) =
+        w.Byte(int color.R); w.Byte(int color.G); w.Byte(int color.B); w.Byte(int color.A)
+
+    let private readColor (r: Reader) : Color =
+        { R = byte (r.Byte()); G = byte (r.Byte()); B = byte (r.Byte()); A = byte (r.Byte()) }
+
+    let private assetKindTag = function Png -> 1 | Jpeg -> 2 | Font -> 3
+    let private assetKindOfTag = function 1 -> Png | 2 -> Jpeg | 3 -> Font | value -> invalidTag "asset kind" value
+    let private decorationTag = function NoDecoration -> 0 | Underline -> 1 | Strikethrough -> 2 | UnderlineStrikethrough -> 3
+    let private decorationOfTag = function 0 -> NoDecoration | 1 -> Underline | 2 -> Strikethrough | 3 -> UnderlineStrikethrough | value -> invalidTag "decoration" value
+    let private baselineTag = function NormalBaseline -> 0 | SuperscriptBaseline -> 1 | SubscriptBaseline -> 2
+    let private baselineOfTag = function 0 -> NormalBaseline | 1 -> SuperscriptBaseline | 2 -> SubscriptBaseline | value -> invalidTag "baseline" value
+    let private alignmentTag = function Left -> 0 | Center -> 1 | Right -> 2 | Justify -> 3
+    let private alignmentOfTag = function 0 -> Left | 1 -> Center | 2 -> Right | 3 -> Justify | value -> invalidTag "alignment" value
+    let private fillRuleTag = function NonZero -> 0 | EvenOdd -> 1
+    let private fillRuleOfTag = function 0 -> NonZero | 1 -> EvenOdd | value -> invalidTag "fill rule" value
+
+    let private writePage (w: Writer) (page: Page) =
+        w.Length page.Width; w.Length page.Height; w.Length page.MarginTop; w.Length page.MarginRight; w.Length page.MarginBottom; w.Length page.MarginLeft
+
+    let private readPage (r: Reader) : Page = {
+        Width = r.Length(); Height = r.Length(); MarginTop = r.Length(); MarginRight = r.Length(); MarginBottom = r.Length(); MarginLeft = r.Length()
+    }
+
+    let private writeAsset (w: Writer) (asset: Asset) =
+        w.String asset.Id; w.Byte(assetKindTag asset.Kind); w.Bytes asset.Data
+
+    let private readAsset (r: Reader) : Asset = { Id = r.String(); Kind = assetKindOfTag (r.Byte()); Data = r.Bytes() }
+
+    let rec private writeTextStyle (w: Writer) (style: TextStyle) =
+        w.String style.FontName; w.Length style.FontSize; w.Bool style.Bold; w.Bool style.Italic
+        writeOption w (writeColor w) style.Color
+        writeOption w (writeColor w) style.Background
+        w.Byte(decorationTag style.Decoration); w.Byte(baselineTag style.Baseline)
+
+    and private readTextStyle (r: Reader) : TextStyle = {
+        FontName = r.String(); FontSize = r.Length(); Bold = r.Bool(); Italic = r.Bool()
+        Color = readOption r (fun () -> readColor r)
+        Background = readOption r (fun () -> readColor r)
+        Decoration = decorationOfTag (r.Byte())
+        Baseline = baselineOfTag (r.Byte())
+    }
+
+    and private writeInline (w: Writer) (inlineValue: Inline) =
+        match inlineValue with
+        | Text (text, style) -> w.Byte 1; w.String text; writeTextStyle w style
+        | InlineImage (assetId, width, height) -> w.Byte 2; w.String assetId; w.Length width; w.Length height
+
+    and private readInline (r: Reader) : Inline =
+        match r.Byte() with
+        | 1 -> Text (r.String(), readTextStyle r)
+        | 2 -> InlineImage (r.String(), r.Length(), r.Length())
+        | value -> invalidTag "inline" value
+
+    and private writeParagraph (w: Writer) (para: Paragraph) =
+        w.Byte(alignmentTag para.Alignment); w.Length para.SpaceBefore; w.Length para.SpaceAfter; w.Length para.LeftIndent; w.Length para.RightIndent
+        writeList w (writeInline w) para.Inlines
+
+    and private readParagraph (r: Reader) : Paragraph = {
+        Alignment = alignmentOfTag (r.Byte()); SpaceBefore = r.Length(); SpaceAfter = r.Length(); LeftIndent = r.Length(); RightIndent = r.Length()
+        Inlines = readList r (fun () -> readInline r)
+    }
+
+    and private writeStroke (w: Writer) (stroke: StrokeStyle) =
+        writeColor w stroke.Color; w.Length stroke.Width; writeList w w.Length stroke.Dash; w.Length stroke.DashOffset
+
+    and private readStroke (r: Reader) : StrokeStyle = { Color = readColor r; Width = r.Length(); Dash = readList r r.Length; DashOffset = r.Length() }
+
+    and private writeCellStyle (w: Writer) (style: CellStyle) =
+        writeOption w (writeColor w) style.Background
+        writeOption w (writeStroke w) style.BorderTop
+        writeOption w (writeStroke w) style.BorderRight
+        writeOption w (writeStroke w) style.BorderBottom
+        writeOption w (writeStroke w) style.BorderLeft
+        w.Length style.PaddingTop; w.Length style.PaddingRight; w.Length style.PaddingBottom; w.Length style.PaddingLeft
+
+    and private readCellStyle (r: Reader) : CellStyle = {
+        Background = readOption r (fun () -> readColor r)
+        BorderTop = readOption r (fun () -> readStroke r)
+        BorderRight = readOption r (fun () -> readStroke r)
+        BorderBottom = readOption r (fun () -> readStroke r)
+        BorderLeft = readOption r (fun () -> readStroke r)
+        PaddingTop = r.Length(); PaddingRight = r.Length(); PaddingBottom = r.Length(); PaddingLeft = r.Length()
+    }
+
+    and private writeCell (w: Writer) (cell: TableCell) =
+        writeCellStyle w cell.Style; writeList w (writeBlock w) cell.Blocks
+
+    and private readCell (r: Reader) : TableCell = { Style = readCellStyle r; Blocks = readList r (fun () -> readBlock r) }
+
+    and private writeRow (w: Writer) (row: TableRow) = writeList w (writeCell w) row
+    and private readRow (r: Reader) : TableRow = readList r (fun () -> readCell r)
+
+    and private writeTable (w: Writer) (table: Table) =
+        writeList w w.Length table.Columns
+        writeList w (writeRow w) table.HeaderRows
+        writeList w (writeRow w) table.BodyRows
+        writeList w (writeRow w) table.FooterRows
+
+    and private readTable (r: Reader) : Table = {
+        Columns = readList r r.Length
+        HeaderRows = readList r (fun () -> readRow r)
+        BodyRows = readList r (fun () -> readRow r)
+        FooterRows = readList r (fun () -> readRow r)
+    }
+
+    and private writePoint (w: Writer) (p: Point) = w.Length p.X; w.Length p.Y
+    and private readPoint (r: Reader) : Point = { X = r.Length(); Y = r.Length() }
+    and private writeRect (w: Writer) (rect: Rect) = w.Length rect.X; w.Length rect.Y; w.Length rect.Width; w.Length rect.Height
+    and private readRect (r: Reader) : Rect = { X = r.Length(); Y = r.Length(); Width = r.Length(); Height = r.Length() }
+
+    and private writePathSegment (w: Writer) (segment: PathSegment) =
+        match segment with
+        | MoveTo p -> w.Byte 1; writePoint w p
+        | LineTo p -> w.Byte 2; writePoint w p
+        | CubicTo (c1, c2, p) -> w.Byte 3; writePoint w c1; writePoint w c2; writePoint w p
+        | ClosePath -> w.Byte 4
+
+    and private readPathSegment (r: Reader) : PathSegment =
+        match r.Byte() with
+        | 1 -> MoveTo (readPoint r)
+        | 2 -> LineTo (readPoint r)
+        | 3 -> CubicTo (readPoint r, readPoint r, readPoint r)
+        | 4 -> ClosePath
+        | value -> invalidTag "path segment" value
+
+    and private writeDrawingCommand (w: Writer) (command: DrawingCommand) =
+        match command with
+        | FillRect (color, rect) -> w.Byte 1; writeColor w color; writeRect w rect
+        | StrokeRect (style, rect) -> w.Byte 2; writeStroke w style; writeRect w rect
+        | FillPath (color, fillRule, path) -> w.Byte 3; writeColor w color; w.Byte(fillRuleTag fillRule); writeList w (writePathSegment w) path
+        | StrokePath (style, path) -> w.Byte 4; writeStroke w style; writeList w (writePathSegment w) path
+        | DrawImage (assetId, rect) -> w.Byte 5; w.String assetId; writeRect w rect
+        | SaveState -> w.Byte 6
+        | RestoreState -> w.Byte 7
+        | Transform (a, b, c, d, e, f) -> w.Byte 8; w.Int64 a; w.Int64 b; w.Int64 c; w.Int64 d; w.Length e; w.Length f
+
+    and private readDrawingCommand (r: Reader) : DrawingCommand =
+        match r.Byte() with
+        | 1 -> FillRect (readColor r, readRect r)
+        | 2 -> StrokeRect (readStroke r, readRect r)
+        | 3 -> FillPath (readColor r, fillRuleOfTag (r.Byte()), readList r (fun () -> readPathSegment r))
+        | 4 -> StrokePath (readStroke r, readList r (fun () -> readPathSegment r))
+        | 5 -> DrawImage (r.String(), readRect r)
+        | 6 -> SaveState
+        | 7 -> RestoreState
+        | 8 -> Transform (r.Int64(), r.Int64(), r.Int64(), r.Int64(), r.Length(), r.Length())
+        | value -> invalidTag "drawing command" value
+
+    and private writeDrawingBlock (w: Writer) (block: DrawingBlock) =
+        w.Length block.Width; w.Length block.Height; writeList w (writeDrawingCommand w) block.Commands
+
+    and private readDrawingBlock (r: Reader) : DrawingBlock = { Width = r.Length(); Height = r.Length(); Commands = readList r (fun () -> readDrawingCommand r) }
+
+    and private writeBlock (w: Writer) (block: Block) =
+        match block with
+        | Paragraph para -> w.Byte 1; writeParagraph w para
+        | Table table -> w.Byte 2; writeTable w table
+        | ImageBlock (assetId, width, height) -> w.Byte 3; w.String assetId; w.Length width; w.Length height
+        | DrawingBlock block -> w.Byte 4; writeDrawingBlock w block
+
+    and private readBlock (r: Reader) : Block =
+        match r.Byte() with
+        | 1 -> Paragraph (readParagraph r)
+        | 2 -> Table (readTable r)
+        | 3 -> ImageBlock (r.String(), r.Length(), r.Length())
+        | 4 -> DrawingBlock (readDrawingBlock r)
+        | value -> invalidTag "block" value
+
+    let encode (doc: Document) : byte[] =
+        if doc.Version <> formatVersion then invalidArg "doc" (sprintf "Unsupported Typeset wire version %d" doc.Version)
+        let w = Writer()
+        w.Bytes magic
+        w.Int32 formatVersion
+        writePage w doc.Page
+        doc.Assets |> List.sortBy (fun a -> a.Id) |> writeList w (writeAsset w)
+        writeList w (writeBlock w) doc.Blocks
+        w.ToArray()
+
+    let decode (bytes: byte[]) : Document =
+        let r = Reader(bytes)
+        let actualMagic = r.Bytes()
+        if actualMagic <> magic then invalidData "Invalid Typeset wire magic"
+        let version = r.Int32()
+        if version <> formatVersion then invalidData (sprintf "Unsupported Typeset wire version %d" version)
+        let doc = {
+            Version = version
+            Page = readPage r
+            Assets = readList r (fun () -> readAsset r)
+            Blocks = readList r (fun () -> readBlock r)
+        }
+        if not r.Done then invalidData "Trailing bytes in Typeset wire payload"
+        doc
+
+    let roundtripStable doc =
+        let first = encode doc
+        let second = decode first |> encode
+        first = second
