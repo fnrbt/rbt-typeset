@@ -21,6 +21,7 @@
     <Compile Include="Hyphenation.fs" />
     <Compile Include="PageBreaking.fs" />
     <Compile Include="Styles.fs" />
+    <Compile Include="Drawing.fs" />
     <Compile Include="Document.fs" />
     <Compile Include="HtmlBuilder.fs" />
     <Compile Include="Layout.fs" />

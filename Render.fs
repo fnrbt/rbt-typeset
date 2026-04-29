@@ -6,6 +6,7 @@ open Typeset.Boxes
 open Typeset.Shaping
 open Typeset.Styles
 open Typeset.Pages
+open Typeset.Drawing
 open FsPdf
 open FsPdf.Draw
 
@@ -117,32 +118,18 @@ module Render =
             ]
 
     /// Render a rule (line)
-    let private renderRule (width: float<pt>) (height: float<pt>) (x: float<pt>) (y: float<pt>) : DrawOp list =
-        [
-            DrawOp.Rect (float x, float y, float width, float height)
-            DrawOp.Fill
-        ]
+    let private fillRect color x y width height =
+        Draw.fillRect color x y width height
+
+    let private renderRule (width: float<pt>) (height: float<pt>) (x: float<pt>) (y: float<pt>) : DrawCommand list =
+        [fillRect Colors.black x y width height]
 
     /// Render an image
-    let private renderImage (ctx: RenderContext) (name: string) (width: float<pt>) (height: float<pt>) (x: float<pt>) (y: float<pt>) : DrawOp list =
-        match ctx.Images.TryFind name with
-        | Some imgRef ->
-            [
-                DrawOp.SaveState
-                DrawOp.Transform (float width, 0.0, 0.0, float height, float x, float y)
-                DrawOp.DrawXObject imgRef
-                DrawOp.RestoreState
-            ]
-        | None ->
-            // Render placeholder
-            [
-                DrawOp.SetStrokeColor (Color.gray 0.5)
-                DrawOp.Rect (float x, float y, float width, float height)
-                DrawOp.Stroke
-            ]
+    let private renderImage (_ctx: RenderContext) (name: string) (width: float<pt>) (height: float<pt>) (x: float<pt>) (y: float<pt>) : DrawCommand list =
+        [Draw.image name x y width height]
 
     /// Render styled text with color, background, and decorations
-    let private renderStyledText (ctx: RenderContext) (run: ShapedRun) (style: InlineStyle) (x: float<pt>) (y: float<pt>) : DrawOp list =
+    let private renderStyledText (_ctx: RenderContext) (run: ShapedRun) (style: InlineStyle) (x: float<pt>) (y: float<pt>) : DrawCommand list =
         let w = run.TotalAdvance
         let h = run.Ascender
         let d = run.Descender
@@ -151,14 +138,7 @@ module Render =
         let bgOps =
             match style.Background with
             | Some color ->
-                let alphaOps = setFillAlpha color
-                let resetAlphaOps = resetFillAlpha color
-                alphaOps @
-                [
-                    DrawOp.SetFillColor (toFsPdfColor color)
-                    DrawOp.Rect (float x, float (y - d), float w, float (h + d))
-                    DrawOp.Fill
-                ] @ resetAlphaOps
+                [fillRect color x (y - d) w (h + d)]
             | None -> []
 
         // Baseline adjustment for super/subscript
@@ -169,21 +149,8 @@ module Render =
             | NormalBaseline -> y
 
         // Text color with alpha support
-        let setColor =
-            match style.Color with
-            | Some color ->
-                setFillAlpha color @ [DrawOp.SetFillColor (toFsPdfColor color)]
-            | None -> []
-
-        // Reset color and alpha
-        let resetColor =
-            match style.Color with
-            | Some color ->
-                resetFillAlpha color @ [DrawOp.SetFillColor Color.black]
-            | None -> []
-
         // Text rendering
-        let textOps = renderTextRun ctx run x adjustedY
+        let textOps = [DrawCommand.DrawText (run, style, x, adjustedY)]
 
         // Decorations (underline, strikethrough)
         let decorOps =
@@ -193,12 +160,7 @@ module Render =
                     let lineY = y - d - 1.0<pt>  // Below descender
                     let lineThickness = max 0.5<pt> (run.FontSize * 0.05)
                     let lineColor = style.Color |> Option.defaultValue Colors.black
-                    setFillAlpha lineColor @
-                    [
-                        DrawOp.SetFillColor (toFsPdfColor lineColor)
-                        DrawOp.Rect (float x, float lineY, float w, float lineThickness)
-                        DrawOp.Fill
-                    ] @ resetFillAlpha lineColor
+                    [fillRect lineColor x lineY w lineThickness]
                 | _ -> []
 
             let strikeOps =
@@ -207,26 +169,21 @@ module Render =
                     let lineY = y + h * 0.35  // Middle of x-height
                     let lineThickness = max 0.5<pt> (run.FontSize * 0.05)
                     let lineColor = style.Color |> Option.defaultValue Colors.black
-                    setFillAlpha lineColor @
-                    [
-                        DrawOp.SetFillColor (toFsPdfColor lineColor)
-                        DrawOp.Rect (float x, float lineY, float w, float lineThickness)
-                        DrawOp.Fill
-                    ] @ resetFillAlpha lineColor
+                    [fillRect lineColor x lineY w lineThickness]
                 | _ -> []
 
             underlineOps @ strikeOps
 
-        bgOps @ setColor @ textOps @ resetColor @ decorOps
+        bgOps @ textOps @ decorOps
 
     /// Render a single box at a position
-    let rec renderBox (ctx: RenderContext) (box: Box) (x: float<pt>) (y: float<pt>) : DrawOp list =
+    let rec renderBox (ctx: RenderContext) (box: Box) (x: float<pt>) (y: float<pt>) : DrawCommand list =
         match box with
         | Box.Content (content, w, h, d) ->
             match content with
             | Text run ->
                 // Y is baseline position
-                renderTextRun ctx run x y
+                [DrawCommand.DrawText (run, InlineStyle.none, x, y)]
             | StyledText (run, style) ->
                 // Render with color, background, decorations
                 renderStyledText ctx run style x y
@@ -290,23 +247,12 @@ module Render =
             let bgOps =
                 match background with
                 | Some color ->
-                    setFillAlpha color @
-                    [
-                        DrawOp.SetFillColor (toFsPdfColor color)
-                        DrawOp.Rect (float x, float y, float w, float h)
-                        DrawOp.Fill
-                    ] @ resetFillAlpha color @
-                    [DrawOp.SetFillColor Color.black]  // Reset to black
+                    [fillRect color x y w h]
                 | None -> []
 
             // Render borders with alpha support
-            let renderBorder (b: BorderStyle) rect =
-                setFillAlpha b.Color @
-                [
-                    DrawOp.SetFillColor (toFsPdfColor b.Color)
-                    DrawOp.Rect rect
-                    DrawOp.Fill
-                ] @ resetFillAlpha b.Color
+            let renderBorder (b: BorderStyle) x y width height =
+                [fillRect b.Color x y width height]
 
             let borderOps =
                 let mutable ops = []
@@ -314,31 +260,28 @@ module Render =
                 // Top border
                 match borderTop with
                 | Some b ->
-                    ops <- ops @ renderBorder b (float x, float (y + h - b.Width), float w, float b.Width)
+                    ops <- ops @ renderBorder b x (y + h - b.Width) w b.Width
                 | None -> ()
 
                 // Bottom border
                 match borderBottom with
                 | Some b ->
-                    ops <- ops @ renderBorder b (float x, float y, float w, float b.Width)
+                    ops <- ops @ renderBorder b x y w b.Width
                 | None -> ()
 
                 // Left border
                 match borderLeft with
                 | Some b ->
-                    ops <- ops @ renderBorder b (float x, float y, float b.Width, float h)
+                    ops <- ops @ renderBorder b x y b.Width h
                 | None -> ()
 
                 // Right border
                 match borderRight with
                 | Some b ->
-                    ops <- ops @ renderBorder b (float (x + w - b.Width), float y, float b.Width, float h)
+                    ops <- ops @ renderBorder b (x + w - b.Width) y b.Width h
                 | None -> ()
 
-                if not ops.IsEmpty then
-                    ops @ [DrawOp.SetFillColor Color.black]  // Reset to black
-                else
-                    ops
+                ops
 
             // Render content
             let contentOps = renderBox ctx content (x + paddingLeft) y
@@ -369,71 +312,68 @@ module Render =
             // 5. Render content at origin
             // 6. Restore state
             [
-                DrawOp.SaveState
+                DrawCommand.SaveState
                 // Translate to center, rotate, translate content to be centered
-                DrawOp.Transform (
-                    cosA, sinA, -sinA, cosA,
-                    float centerX - cosA * float (contentW / 2.0) + sinA * float (contentH / 2.0),
-                    float centerY - sinA * float (contentW / 2.0) - cosA * float (contentH / 2.0)
-                )
+                DrawCommand.Transform {
+                    A = cosA
+                    B = sinA
+                    C = -sinA
+                    D = cosA
+                    E = centerX - cosA * (contentW / 2.0) + sinA * (contentH / 2.0)
+                    F = centerY - sinA * (contentW / 2.0) - cosA * (contentH / 2.0)
+                }
             ]
             @ renderBox ctx content 0.0<pt> 0.0<pt>
-            @ [DrawOp.RestoreState]
+            @ [DrawCommand.RestoreState]
 
     /// Render a positioned box
-    let renderPositionedBox (ctx: RenderContext) (pbox: PositionedBox) : DrawOp list =
+    let renderPositionedBox (ctx: RenderContext) (pbox: PositionedBox) : DrawCommand list =
         renderBox ctx pbox.Box pbox.X pbox.Y
 
-    /// Render a page to DrawOps
-    let renderPage (ctx: RenderContext) (page: Page) (totalPages: int) : DrawOp list =
+    let private pdfContext (ctx: RenderContext) : Typeset.Drawing.Pdf.Context = {
+        Fonts = ctx.Fonts
+        Images = ctx.Images
+    }
+
+    let private toPdfOps ctx commands =
+        Typeset.Drawing.Pdf.toDrawOpList (pdfContext ctx) commands
+
+    let renderPageDrawing (ctx: RenderContext) (page: Page) (totalPages: int) : DrawCommand list =
         let template = page.Template
         let geom = template.Geometry
-        let contentWidth = PageSize.contentWidth geom
-
-        // Render main content
         let contentOps = page.Content |> List.collect (renderPositionedBox ctx)
 
-        // Render header if present
         let headerOps =
             let header =
-                if page.PageNumber = 1 then
-                    template.FirstPageHeader |> Option.orElse template.Header
-                else
-                    template.Header
+                if page.PageNumber = 1 then template.FirstPageHeader |> Option.orElse template.Header
+                else template.Header
             match header with
             | Some h ->
                 let headerBox = h.Build page.PageNumber totalPages
-                let headerY = geom.Height - geom.MarginTop + 12.0<pt> // Above content area
+                let headerY = geom.Height - geom.MarginTop + 12.0<pt>
                 renderBox ctx headerBox geom.MarginLeft headerY
             | None -> []
 
-        // Render footer if present
         let footerOps =
             let footer =
-                if page.PageNumber = 1 then
-                    template.FirstPageFooter |> Option.orElse template.Footer
-                else
-                    template.Footer
+                if page.PageNumber = 1 then template.FirstPageFooter |> Option.orElse template.Footer
+                else template.Footer
             match footer with
             | Some f ->
                 let footerBox = f.Build page.PageNumber totalPages
-                let footerY = geom.MarginBottom - 12.0<pt> // Below content area
+                let footerY = geom.MarginBottom - 12.0<pt>
                 renderBox ctx footerBox geom.MarginLeft footerY
             | None -> []
 
-        // Render overlays
         let overlays =
-            if page.PageNumber = 1 then
-                template.FirstPageOverlays @ template.Overlays
-            else
-                template.Overlays
+            if page.PageNumber = 1 then template.FirstPageOverlays @ template.Overlays
+            else template.Overlays
 
         let overlayOps =
             overlays |> List.collect (fun overlay ->
                 let box = overlay.Content page.PageNumber totalPages
                 let boxW = Box.width box
                 let boxH = Box.height box + Box.depth box
-
                 let (x, y) =
                     match overlay.Position with
                     | AtCorner (corner, offsetX, offsetY) ->
@@ -443,12 +383,14 @@ module Render =
                         | BottomLeft -> (offsetX, offsetY)
                         | BottomRight -> (geom.Width - offsetX - boxW, offsetY)
                     | Absolute (ax, ay) -> (ax, ay)
-                    | PageCenter ->
-                        ((geom.Width - boxW) / 2.0, (geom.Height - boxH) / 2.0)
-
+                    | PageCenter -> ((geom.Width - boxW) / 2.0, (geom.Height - boxH) / 2.0)
                 renderBox ctx box x y)
 
         headerOps @ contentOps @ footerOps @ overlayOps
+
+    /// Render a page to DrawOps
+    let renderPage (ctx: RenderContext) (page: Page) (totalPages: int) : DrawOp list =
+        renderPageDrawing ctx page totalPages |> toPdfOps ctx
 
 /// Render all pages and build a PDF document
 module PdfBuilder =
