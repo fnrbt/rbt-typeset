@@ -17,6 +17,20 @@ let private assertThrows<'exn when 'exn :> exn> message action =
 
 let private pt = Length.ofPoints
 
+let private renderConfig () =
+    { Typeset.Typeset.defaultConfig with
+        Fonts =
+            Map.ofList [
+                "Helvetica", Typeset.Typeset.FontBytes (Typeset.FontResources.interRegularBytes ())
+                "Helvetica-Bold", Typeset.Typeset.FontBytes (Typeset.FontResources.interBoldBytes ())
+                "Helvetica-Italic", Typeset.Typeset.FontBytes (Typeset.FontResources.interItalicBytes ())
+                "Helvetica-BoldItalic", Typeset.Typeset.FontBytes (Typeset.FontResources.interBoldItalicBytes ())
+                "Inter", Typeset.Typeset.FontBytes (Typeset.FontResources.interRegularBytes ())
+                "Inter-Bold", Typeset.Typeset.FontBytes (Typeset.FontResources.interBoldBytes ())
+                "Inter-Italic", Typeset.Typeset.FontBytes (Typeset.FontResources.interItalicBytes ())
+                "Inter-BoldItalic", Typeset.Typeset.FontBytes (Typeset.FontResources.interBoldItalicBytes ())
+            ] }
+
 let private sampleDoc assets =
     let blue = Color.rgb 40 80 160
     let red = Color.rgb 180 32 40
@@ -116,7 +130,7 @@ let private rendersPdf () =
             }
         ]
     }
-    let pdf = Render.toPdfBytes doc
+    let pdf = Render.toPdfBytes (renderConfig ()) doc
     assertTrue "Wire renderer should produce a PDF header" (pdf.Length > 4 && pdf.[0..3] = [| byte '%'; byte 'P'; byte 'D'; byte 'F' |])
 
 let private rendersInlineImageParagraph () =
@@ -137,7 +151,7 @@ let private rendersInlineImageParagraph () =
             }
         ]
     }
-    let pdf = Render.toPdfBytes doc
+    let pdf = Render.toPdfBytes (renderConfig ()) doc
     assertTrue "Wire renderer should preserve image-only paragraphs" (pdf.Length > 4 && pdf.[0..3] = [| byte '%'; byte 'P'; byte 'D'; byte 'F' |])
 
 [<EntryPoint>]
