@@ -6,6 +6,7 @@ open Typeset
 open Typeset.Boxes
 open Typeset.Document
 open Typeset.Layout
+open Typeset.Pages
 open Typeset.Shaping
 open Typeset.Wire
 open Typeset.Wire.Codec
@@ -296,6 +297,27 @@ let private supportsTableLayoutPolicyCallbacks () =
     let widths = row |> List.map HItem.width
     assertTrue "Custom table policy should resolve generic column widths" (widths = [60.0<pt>; 45.0<pt>])
 
+let private tableHeadersRepeatAtPageBreaks () =
+    let box height = Box.VBox ([], 100.0<pt>, height, 0.0<pt>)
+    let header = box 20.0<pt>
+    let row = box 60.0<pt>
+    let template = { PageTemplate.defaults with Geometry = { PageTemplate.defaults.Geometry with Height = 100.0<pt>; MarginTop = 0.0<pt>; MarginBottom = 0.0<pt> } }
+    let pages = PageBreaker.breakPages { PageBreakParams.defaults with Template = template } [
+        VItemTableRow (row, [header], false)
+        VItemTableRow (row, [header], false)
+    ]
+    assertTrue "Continuation table rows should create a second page" (pages.Length = 2)
+    assertTrue "First page should include header and row" (pages.[0].Content.Length = 2)
+    assertTrue "Continuation page should repeat header and include row" (pages.[1].Content.Length = 2)
+
+let private oversizedUnsplittableRowsDoNotLoop () =
+    let box height = Box.VBox ([], 100.0<pt>, height, 0.0<pt>)
+    let header = box 20.0<pt>
+    let row = box 120.0<pt>
+    let template = { PageTemplate.defaults with Geometry = { PageTemplate.defaults.Geometry with Height = 100.0<pt>; MarginTop = 0.0<pt>; MarginBottom = 0.0<pt> } }
+    let pages = PageBreaker.breakPages { PageBreakParams.defaults with Template = template } [VItemTableRow (row, [header], false)]
+    assertTrue "Oversized unsplittable rows should still be placed" (pages.Length = 1 && pages.Head.Content.Length = 2)
+
 [<EntryPoint>]
 let main _ =
     stableRoundtrip ()
@@ -308,4 +330,6 @@ let main _ =
     laysOutColspanFromLogicalColumns ()
     laysOutRowsWithActiveRowspans ()
     supportsTableLayoutPolicyCallbacks ()
+    tableHeadersRepeatAtPageBreaks ()
+    oversizedUnsplittableRowsDoNotLoop ()
     0

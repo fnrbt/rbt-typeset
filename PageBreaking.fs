@@ -361,7 +361,7 @@ module PageBreaker =
                 lastItemWasTableRow <- false
                 finishPage ()
             else
-                if currentHeight + itemHeight > effectiveTargetHeight () && not currentPageItems.IsEmpty then
+                if currentHeight + itemHeight > effectiveTargetHeight () && not currentPageItems.IsEmpty && not (match item with VItemTableRow _ -> true | _ -> false) then
                     // Check if we're in a table when finishing the page
                     match currentPageItems |> List.tryHead with
                     | Some (VItemTableRow (_, headers, _)) when not headers.IsEmpty ->
@@ -383,16 +383,26 @@ module PageBreaker =
                     | FloatTop -> currentTopFloats <- content :: currentTopFloats
                     | FloatBottom -> currentBottomFloats <- content :: currentBottomFloats
                 | VItemTableRow (row, headers, canSplit) ->
-                    // If starting a new page with table rows and we have pending headers, insert them
-                    if currentPageItems.IsEmpty && not pendingTableHeaders.IsEmpty then
-                        // Insert header rows at the start of the new page
-                        for headerBox in pendingTableHeaders do
-                            let headerHeight = Box.totalHeight headerBox
-                            currentPageItems <- VItemBox headerBox :: currentPageItems
-                            currentHeight <- currentHeight + headerHeight
-                        pendingTableHeaders <- []
+                    let headersToInsert () =
+                        if not pendingTableHeaders.IsEmpty then pendingTableHeaders
+                        elif not lastItemWasTableRow then headers
+                        else []
 
-                    // Add the table row
+                    let headerHeight boxes = boxes |> List.sumBy Box.totalHeight
+                    let requiredHeight = itemHeight + headerHeight (headersToInsert ())
+
+                    if currentHeight + requiredHeight > effectiveTargetHeight () && not currentPageItems.IsEmpty then
+                        pendingTableHeaders <- headers
+                        lastItemWasTableRow <- false
+                        finishPage ()
+
+                    let headersForPage = headersToInsert ()
+                    for headerBox in headersForPage do
+                        let headerBoxHeight = Box.totalHeight headerBox
+                        currentPageItems <- VItemBox headerBox :: currentPageItems
+                        currentHeight <- currentHeight + headerBoxHeight
+                    pendingTableHeaders <- []
+
                     currentPageItems <- item :: currentPageItems
                     currentHeight <- currentHeight + itemHeight
                     lastItemWasTableRow <- true
