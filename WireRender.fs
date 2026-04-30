@@ -138,22 +138,6 @@ module Render =
             }
         }
 
-    let private defaultFonts () =
-        Map.ofList [
-            "Helvetica", Typeset.Typeset.FontBytes (FontResources.interRegularBytes ())
-            "Helvetica-Bold", Typeset.Typeset.FontBytes (FontResources.interBoldBytes ())
-            "Helvetica-Italic", Typeset.Typeset.FontBytes (FontResources.interItalicBytes ())
-            "Helvetica-Oblique", Typeset.Typeset.FontBytes (FontResources.interItalicBytes ())
-            "Helvetica-BoldItalic", Typeset.Typeset.FontBytes (FontResources.interBoldItalicBytes ())
-            "Helvetica-BoldOblique", Typeset.Typeset.FontBytes (FontResources.interBoldItalicBytes ())
-            "Inter", Typeset.Typeset.FontBytes (FontResources.interRegularBytes ())
-            "Inter-Bold", Typeset.Typeset.FontBytes (FontResources.interBoldBytes ())
-            "Inter-Italic", Typeset.Typeset.FontBytes (FontResources.interItalicBytes ())
-            "Inter-Oblique", Typeset.Typeset.FontBytes (FontResources.interItalicBytes ())
-            "Inter-BoldItalic", Typeset.Typeset.FontBytes (FontResources.interBoldItalicBytes ())
-            "Inter-BoldOblique", Typeset.Typeset.FontBytes (FontResources.interBoldItalicBytes ())
-        ]
-
     let private addAsset (config: Typeset.Typeset.Config) (asset: Wire.Asset) =
         match asset.Kind with
         | Wire.Font -> { config with Fonts = config.Fonts.Add(asset.Id, Typeset.Typeset.FontBytes asset.Data) }
@@ -169,13 +153,12 @@ module Render =
             Elements = doc.Blocks |> List.collect toElements
     }
 
-    let toConfig (doc: Wire.Document) : Typeset.Typeset.Config =
-        (Typeset.Typeset.defaultConfig, doc.Assets)
+    let toConfig (baseConfig: Typeset.Typeset.Config) (doc: Wire.Document) : Typeset.Typeset.Config =
+        (baseConfig, doc.Assets)
         ||> List.fold addAsset
-        |> fun config -> { config with Fonts = defaultFonts () |> Map.fold (fun fonts name source -> fonts |> Map.add name source) config.Fonts }
 
-    let toPdfBytes (doc: Wire.Document) : byte[] =
-        Typeset.Typeset.render (toConfig doc) (toTypesetDocument doc)
+    let toPdfBytes (config: Typeset.Typeset.Config) (doc: Wire.Document) : byte[] =
+        Typeset.Typeset.render (toConfig config doc) (toTypesetDocument doc)
 
-    let decodeToPdfBytes bytes =
-        Codec.decode bytes |> toPdfBytes
+    let decodeToPdfBytes config bytes =
+        Codec.decode bytes |> toPdfBytes config
