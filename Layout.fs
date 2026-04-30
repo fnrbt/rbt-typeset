@@ -123,14 +123,17 @@ module Layout =
                     [HItemGlue (Build.spaceGlue metrics)]
                 else []
             else
-                // Determine font based on bold/italic flags
-                let baseFontName = spanStyle.FontName |> Option.defaultValue baseFont
+                // A span font override is an exact face name. Otherwise, derive
+                // the face from inherited paragraph font plus span emphasis.
                 let fontName =
-                    match spanStyle.Bold, spanStyle.Italic with
-                    | true, true -> baseFontName + "-BoldOblique"
-                    | true, false -> baseFontName + "-Bold"
-                    | false, true -> baseFontName + "-Oblique"
-                    | false, false -> baseFontName
+                    match spanStyle.FontName with
+                    | Some exactFace -> exactFace
+                    | None ->
+                        match spanStyle.Bold, spanStyle.Italic with
+                        | true, true -> baseFont + "-BoldOblique"
+                        | true, false -> baseFont + "-Bold"
+                        | false, true -> baseFont + "-Oblique"
+                        | false, false -> baseFont
 
                 // Adjust font size for super/subscript
                 let baseFontSize = spanStyle.FontSize |> Option.defaultValue fontSize
@@ -159,7 +162,7 @@ module Layout =
                     let styledBox = HItemBox (Box.styledText inlineStyle run)
 
                     // Add leading/trailing space glue as needed
-                    let metrics = shaper.GetMetrics baseFontName baseFontSize
+                    let metrics = shaper.GetMetrics fontName baseFontSize
                     let space = Build.spaceGlue metrics
                     let withLeading = if startsWithSpace then [HItemGlue space; styledBox] else [styledBox]
                     let withTrailing = if endsWithSpace then withLeading @ [HItemGlue space] else withLeading

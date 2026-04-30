@@ -195,7 +195,7 @@ module Defaults =
 
 module Codec =
     let private magic = Encoding.ASCII.GetBytes("TSETWIRE")
-    let private formatVersion = 2
+    let private formatVersion = 3
 
     type private Writer() =
         let stream = new MemoryStream()
