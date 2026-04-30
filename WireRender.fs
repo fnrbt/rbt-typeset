@@ -54,6 +54,10 @@ module Render =
             | Wire.Underline -> TextDecoration.Underline
             | Wire.Strikethrough -> TextDecoration.Strikethrough
             | Wire.UnderlineStrikethrough -> TextDecoration.UnderlineStrikethrough
+        UnderlineOffset = Some (toPt style.UnderlineOffset)
+        UnderlineThickness = Some (toPt style.UnderlineThickness)
+        StrikethroughOffset = Some (toPt style.StrikethroughOffset)
+        StrikethroughThickness = Some (toPt style.StrikethroughThickness)
         Baseline =
             let shift = toPt style.BaselineShift
             if shift = 0.0<pt> then BaselineShift.Normal else BaselineShift.Shift shift
@@ -81,9 +85,13 @@ module Render =
     }
 
     let private toCellStyle (style: Wire.CellStyle) : TableCellStyle = {
-        Text = toParagraphTextStyle Wire.Defaults.textStyle
-        Alignment = RaggedRight
-        VerticalAlign = Top
+        Text = toParagraphTextStyle style.Text
+        Alignment = toAlignment style.Alignment
+        VerticalAlign =
+            match style.VerticalAlignment with
+            | Wire.Top -> Top
+            | Wire.Middle -> Middle
+            | Wire.Bottom -> Bottom
         BackgroundColor = style.Background |> Option.map toColor
         BorderTop = style.BorderTop |> Option.map toBorder
         BorderRight = style.BorderRight |> Option.map toBorder

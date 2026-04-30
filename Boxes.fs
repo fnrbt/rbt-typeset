@@ -36,6 +36,10 @@ type InlineStyle = {
     Color: Color option
     Background: Color option
     Decoration: InlineDecoration
+    UnderlineOffset: float<pt> option
+    UnderlineThickness: float<pt> option
+    StrikethroughOffset: float<pt> option
+    StrikethroughThickness: float<pt> option
     Baseline: InlineBaseline
 }
 
@@ -44,6 +48,10 @@ module InlineStyle =
         Color = None
         Background = None
         Decoration = NoDecoration
+        UnderlineOffset = None
+        UnderlineThickness = None
+        StrikethroughOffset = None
+        StrikethroughThickness = None
         Baseline = NormalBaseline
     }
 

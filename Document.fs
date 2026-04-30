@@ -132,6 +132,14 @@ and SpanStyle = {
     Background: Color option
     /// Text decoration
     Decoration: TextDecoration
+    /// Offset from baseline for underline. None uses renderer defaults.
+    UnderlineOffset: float<pt> option
+    /// Underline thickness. None uses renderer defaults.
+    UnderlineThickness: float<pt> option
+    /// Offset from baseline for strikethrough. None uses renderer defaults.
+    StrikethroughOffset: float<pt> option
+    /// Strikethrough thickness. None uses renderer defaults.
+    StrikethroughThickness: float<pt> option
     /// Baseline shift
     Baseline: BaselineShift
 }
@@ -228,6 +236,10 @@ module SpanStyle =
         Color = None
         Background = None
         Decoration = NoDecoration
+        UnderlineOffset = None
+        UnderlineThickness = None
+        StrikethroughOffset = None
+        StrikethroughThickness = None
         Baseline = Normal
     }
     let bold = { plain with Bold = true }

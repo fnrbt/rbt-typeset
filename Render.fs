@@ -156,8 +156,8 @@ module Render =
             let underlineOps =
                 match style.Decoration with
                 | Underline | UnderlineStrikethrough ->
-                    let lineY = y - d - 1.0<pt>  // Below descender
-                    let lineThickness = max 0.5<pt> (run.FontSize * 0.05)
+                    let lineY = style.UnderlineOffset |> Option.map ((+) y) |> Option.defaultValue (y - d - 1.0<pt>)
+                    let lineThickness = style.UnderlineThickness |> Option.defaultValue (max 0.5<pt> (run.FontSize * 0.05))
                     let lineColor = style.Color |> Option.defaultValue Colors.black
                     [fillRect lineColor x lineY w lineThickness]
                 | _ -> []
@@ -165,8 +165,8 @@ module Render =
             let strikeOps =
                 match style.Decoration with
                 | Strikethrough | UnderlineStrikethrough ->
-                    let lineY = y + h * 0.35  // Middle of x-height
-                    let lineThickness = max 0.5<pt> (run.FontSize * 0.05)
+                    let lineY = style.StrikethroughOffset |> Option.map ((+) y) |> Option.defaultValue (y + h * 0.35)
+                    let lineThickness = style.StrikethroughThickness |> Option.defaultValue (max 0.5<pt> (run.FontSize * 0.05))
                     let lineColor = style.Color |> Option.defaultValue Colors.black
                     [fillRect lineColor x lineY w lineThickness]
                 | _ -> []
