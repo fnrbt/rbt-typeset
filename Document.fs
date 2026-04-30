@@ -119,6 +119,10 @@ and BaselineShift =
 
 /// Flexible span style for combining multiple attributes
 and SpanStyle = {
+    /// Optional font family override (None = inherit paragraph font)
+    FontName: string option
+    /// Optional font size override (None = inherit paragraph size)
+    FontSize: float<pt> option
     /// Bold text
     Bold: bool
     /// Italic text
@@ -218,6 +222,8 @@ and WrapSide =
 /// Default span style helpers
 module SpanStyle =
     let plain : SpanStyle = {
+        FontName = None
+        FontSize = None
         Bold = false
         Italic = false
         Color = None
@@ -235,12 +241,12 @@ module SpanStyle =
     let superscript = { plain with Baseline = Superscript }
     let subscript = { plain with Baseline = Subscript }
     /// Combine multiple styles
-    let withColor color style = { style with Color = Some color }
-    let withBackground bg style = { style with Background = Some bg }
-    let withUnderline style = { style with Decoration = Underline }
-    let withStrikethrough style = { style with Decoration = Strikethrough }
-    let asSuperscript style = { style with Baseline = Superscript }
-    let asSubscript style = { style with Baseline = Subscript }
+    let withColor color (style: SpanStyle) = { style with Color = Some color }
+    let withBackground bg (style: SpanStyle) = { style with Background = Some bg }
+    let withUnderline (style: SpanStyle) = { style with Decoration = Underline }
+    let withStrikethrough (style: SpanStyle) = { style with Decoration = Strikethrough }
+    let asSuperscript (style: SpanStyle) = { style with Baseline = Superscript }
+    let asSubscript (style: SpanStyle) = { style with Baseline = Subscript }
 
 /// A complete document
 type Document = {

@@ -47,7 +47,7 @@ type TextStyle = {
     FontSize: Length
     Bold: bool
     Italic: bool
-    Color: Color option
+    Color: Color
     Background: Color option
     Decoration: Decoration
     Baseline: Baseline
@@ -64,6 +64,7 @@ type Alignment =
     | Justify
 
 type Paragraph = {
+    Style: TextStyle
     Alignment: Alignment
     SpaceBefore: Length
     SpaceAfter: Length
@@ -172,7 +173,7 @@ module Defaults =
         FontSize = Length.ofPoints 11.0
         Bold = false
         Italic = false
-        Color = Some (Color.rgb 0 0 0)
+        Color = Color.rgb 0 0 0
         Background = None
         Decoration = NoDecoration
         Baseline = NormalBaseline
@@ -194,7 +195,7 @@ module Defaults =
 
 module Codec =
     let private magic = Encoding.ASCII.GetBytes("TSETWIRE")
-    let private formatVersion = 1
+    let private formatVersion = 2
 
     type private Writer() =
         let stream = new MemoryStream()
@@ -316,13 +317,13 @@ module Codec =
 
     let rec private writeTextStyle (w: Writer) (style: TextStyle) =
         w.String style.FontName; w.Length style.FontSize; w.Bool style.Bold; w.Bool style.Italic
-        writeOption w (writeColor w) style.Color
+        writeColor w style.Color
         writeOption w (writeColor w) style.Background
         w.Byte(decorationTag style.Decoration); w.Byte(baselineTag style.Baseline)
 
     and private readTextStyle (r: Reader) : TextStyle = {
         FontName = r.String(); FontSize = r.Length(); Bold = r.Bool(); Italic = r.Bool()
-        Color = readOption r (fun () -> readColor r)
+        Color = readColor r
         Background = readOption r (fun () -> readColor r)
         Decoration = decorationOfTag (r.Byte())
         Baseline = baselineOfTag (r.Byte())
@@ -340,10 +341,12 @@ module Codec =
         | value -> invalidTag "inline" value
 
     and private writeParagraph (w: Writer) (para: Paragraph) =
+        writeTextStyle w para.Style
         w.Byte(alignmentTag para.Alignment); w.Length para.SpaceBefore; w.Length para.SpaceAfter; w.Length para.LeftIndent; w.Length para.RightIndent
         writeList w (writeInline w) para.Inlines
 
     and private readParagraph (r: Reader) : Paragraph = {
+        Style = readTextStyle r
         Alignment = alignmentOfTag (r.Byte()); SpaceBefore = r.Length(); SpaceAfter = r.Length(); LeftIndent = r.Length(); RightIndent = r.Length()
         Inlines = readList r (fun () -> readInline r)
     }

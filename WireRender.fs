@@ -19,37 +19,18 @@ module Render =
         | Wire.Right -> RaggedLeft
         | Wire.Justify -> Justified
 
-    let private fontName (style: Wire.TextStyle) =
-        match style.Bold, style.Italic with
-        | true, true -> style.FontName + "-BoldItalic"
-        | true, false -> style.FontName + "-Bold"
-        | false, true -> style.FontName + "-Italic"
-        | false, false -> style.FontName
-
-    let private toTextStyle (style: Wire.TextStyle) : Styles.TextStyle = {
-        FontName = fontName style
-        FontSize = toPt style.FontSize
-        Color = style.Color |> Option.map toColor |> Option.defaultValue Typeset.Colors.black
-        Tracking = 0.0<pt>
-        Leading = None
-    }
-
     let private toParagraphTextStyle (style: Wire.TextStyle) : Styles.TextStyle = {
         FontName = style.FontName
         FontSize = toPt style.FontSize
-        Color = style.Color |> Option.map toColor |> Option.defaultValue Typeset.Colors.black
+        Color = toColor style.Color
         Tracking = 0.0<pt>
         Leading = None
     }
 
     let private toParagraphStyle (para: Wire.Paragraph) =
-        let textStyle =
-            para.Inlines
-            |> List.tryPick (function Wire.Text (_, style) -> Some (toParagraphTextStyle style) | _ -> None)
-            |> Option.defaultValue DefaultStyles.bodyText
         Some {
             DefaultStyles.body with
-                Text = textStyle
+                Text = toParagraphTextStyle para.Style
                 Alignment = toAlignment para.Alignment
                 LeftIndent = toPt para.LeftIndent
                 RightIndent = toPt para.RightIndent
@@ -58,9 +39,11 @@ module Render =
         }
 
     let private toSpanStyle (style: Wire.TextStyle) : SpanStyle = {
+        FontName = Some style.FontName
+        FontSize = Some (toPt style.FontSize)
         Bold = style.Bold
         Italic = style.Italic
-        Color = style.Color |> Option.map toColor
+        Color = Some (toColor style.Color)
         Background = style.Background |> Option.map toColor
         Decoration =
             match style.Decoration with
