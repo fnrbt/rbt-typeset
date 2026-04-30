@@ -2,6 +2,11 @@ module Program
 
 open System
 open System.IO
+open Typeset
+open Typeset.Boxes
+open Typeset.Document
+open Typeset.Layout
+open Typeset.Shaping
 open Typeset.Wire
 open Typeset.Wire.Codec
 
@@ -175,6 +180,36 @@ let private rendersServerFontRef () =
     let pdf = Render.toPdfBytes config doc
     assertTrue "Wire renderer should render server-resolved font refs" (pdf.Length > 4 && pdf.[0..3] = [| byte '%'; byte 'P'; byte 'D'; byte 'F' |])
 
+let private laysOutColspanFromLogicalColumns () =
+    let columns = [
+        Table.column (Fixed 50.0<pt>) Breaking.RaggedRight
+        Table.column (Fixed 60.0<pt>) Breaking.RaggedRight
+        Table.column (Fixed 70.0<pt>) Breaking.RaggedRight
+    ]
+    let rawCell span =
+        { Table.cell [Raw [Box.Kern 1.0<pt>]] with ColSpan = span }
+    let doc =
+        { Document.empty with
+            Elements = [
+                Element.Table {
+                    Columns = columns
+                    HeaderRows = []
+                    BodyRows = [[rawCell 2; rawCell 1]]
+                    FooterRows = []
+                    SpaceBefore = 0.0<pt>
+                    SpaceAfter = 0.0<pt>
+                }
+            ] }
+    let shaper = NativeShaper.fromFonts Map.empty
+    let items = Layout.layoutDocument shaper doc
+    let row =
+        items
+        |> List.pick (function
+            | VItemTableRow (Box.HBox (cells, _, _, _), _) -> Some cells
+            | _ -> None)
+    let widths = row |> List.map HItem.width
+    assertTrue "A cell after a colspan should start at the next logical column" (widths = [110.0<pt>; 70.0<pt>])
+
 [<EntryPoint>]
 let main _ =
     stableRoundtrip ()
@@ -184,4 +219,5 @@ let main _ =
     rendersPdf ()
     rendersInlineImageParagraph ()
     rendersServerFontRef ()
+    laysOutColspanFromLogicalColumns ()
     0

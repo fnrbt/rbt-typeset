@@ -458,15 +458,18 @@ module Layout =
 
             // Calculate column widths
             let colWidths =
-                columns |> List.map (fun col ->
-                    Dim.resolve ctx.ContentWidth (ctx.ContentWidth / float numCols) col.Width)
+                if numCols = 0 then
+                    []
+                else
+                    columns |> List.map (fun col ->
+                        Dim.resolve ctx.ContentWidth (ctx.ContentWidth / float numCols) col.Width)
 
             // Layout a single cell
             let layoutCell (colIdx: int) (cell: TableCell) : Box =
                 let cellStyle = cell.Style |> Option.defaultValue ctx.Stylesheet.TableCell
                 let cellWidth =
                     // Handle colspan
-                    [colIdx .. colIdx + cell.ColSpan - 1]
+                    [colIdx .. colIdx + max 1 cell.ColSpan - 1]
                     |> List.sumBy (fun i -> if i < numCols then colWidths.[i] else 0.0<pt>)
 
                 let innerWidth = cellWidth - cellStyle.PaddingLeft - cellStyle.PaddingRight
@@ -495,7 +498,13 @@ module Layout =
 
             // Layout a row
             let layoutRow (row: TableRow) : Box =
-                let cellBoxes = row |> List.mapi layoutCell
+                let mutable colIdx = 0
+                let cellBoxes =
+                    row
+                    |> List.map (fun cell ->
+                        let startCol = colIdx
+                        colIdx <- colIdx + max 1 cell.ColSpan
+                        layoutCell startCol cell)
 
                 // Find max height for the row
                 let rowHeight =
