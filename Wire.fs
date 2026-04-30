@@ -104,6 +104,7 @@ and VerticalAlignment =
 
 type TableCell = {
     Style: CellStyle
+    ColSpan: int
     Blocks: Block list
 }
 
@@ -219,7 +220,7 @@ module Defaults =
 
 module Codec =
     let private magic = Encoding.ASCII.GetBytes("TSETWIRE")
-    let private formatVersion = 8
+    let private formatVersion = 9
 
     type private Writer() =
         let stream = new MemoryStream()
@@ -410,9 +411,9 @@ module Codec =
     }
 
     and private writeCell (w: Writer) (cell: TableCell) =
-        writeCellStyle w cell.Style; writeList w (writeBlock w) cell.Blocks
+        writeCellStyle w cell.Style; w.Int32 cell.ColSpan; writeList w (writeBlock w) cell.Blocks
 
-    and private readCell (r: Reader) : TableCell = { Style = readCellStyle r; Blocks = readList r (fun () -> readBlock r) }
+    and private readCell (r: Reader) : TableCell = { Style = readCellStyle r; ColSpan = max 1 (r.Int32()); Blocks = readList r (fun () -> readBlock r) }
 
     and private writeRow (w: Writer) (row: TableRow) = writeList w (writeCell w) row
     and private readRow (r: Reader) : TableRow = readList r (fun () -> readCell r)
