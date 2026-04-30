@@ -70,6 +70,7 @@ type Paragraph = {
     SpaceAfter: Length
     LeftIndent: Length
     RightIndent: Length
+    FirstLineIndent: Length
     Inlines: Inline list
 }
 
@@ -217,7 +218,7 @@ module Defaults =
 
 module Codec =
     let private magic = Encoding.ASCII.GetBytes("TSETWIRE")
-    let private formatVersion = 6
+    let private formatVersion = 7
 
     type private Writer() =
         let stream = new MemoryStream()
@@ -370,12 +371,12 @@ module Codec =
 
     and private writeParagraph (w: Writer) (para: Paragraph) =
         writeTextStyle w para.Style
-        w.Byte(alignmentTag para.Alignment); w.Length para.SpaceBefore; w.Length para.SpaceAfter; w.Length para.LeftIndent; w.Length para.RightIndent
+        w.Byte(alignmentTag para.Alignment); w.Length para.SpaceBefore; w.Length para.SpaceAfter; w.Length para.LeftIndent; w.Length para.RightIndent; w.Length para.FirstLineIndent
         writeList w (writeInline w) para.Inlines
 
     and private readParagraph (r: Reader) : Paragraph = {
         Style = readTextStyle r
-        Alignment = alignmentOfTag (r.Byte()); SpaceBefore = r.Length(); SpaceAfter = r.Length(); LeftIndent = r.Length(); RightIndent = r.Length()
+        Alignment = alignmentOfTag (r.Byte()); SpaceBefore = r.Length(); SpaceAfter = r.Length(); LeftIndent = r.Length(); RightIndent = r.Length(); FirstLineIndent = r.Length()
         Inlines = readList r (fun () -> readInline r)
     }
 

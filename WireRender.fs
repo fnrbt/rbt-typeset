@@ -32,7 +32,7 @@ module Render =
         Some {
             Text = toParagraphTextStyle para.Style
             Alignment = toAlignment para.Alignment
-            FirstLineIndent = 0.0<pt>
+            FirstLineIndent = toPt para.FirstLineIndent
             LeftIndent = toPt para.LeftIndent
             RightIndent = toPt para.RightIndent
             SpaceBefore = toPt para.SpaceBefore
