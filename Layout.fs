@@ -263,6 +263,10 @@ module Layout =
                 result <- VItemGlue (Glue.fixedWidth style.SpaceBefore) :: result
 
             for box in lineBoxes do
+                let box =
+                    match style.BackgroundColor with
+                    | Some color -> Box.cell (Some color) None None None None 0.0<pt> 0.0<pt> box
+                    | None -> box
                 result <- VItemBox box :: result
 
             if style.SpaceAfter > 0.0<pt> then
@@ -311,6 +315,10 @@ module Layout =
                 result <- VItemGlue (Glue.fixedWidth style.SpaceBefore) :: result
 
             for box in lineBoxes do
+                let box =
+                    match style.BackgroundColor with
+                    | Some color -> Box.cell (Some color) None None None None 0.0<pt> 0.0<pt> box
+                    | None -> box
                 result <- VItemBox box :: result
 
             if style.SpaceAfter > 0.0<pt> then

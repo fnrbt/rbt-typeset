@@ -56,6 +56,8 @@ type ParagraphStyle = {
     SpaceBefore: float<pt>
     /// Space after paragraph
     SpaceAfter: float<pt>
+    /// Background color behind each paragraph line box
+    BackgroundColor: Color option
     /// Keep with next paragraph (don't break between)
     KeepWithNext: bool
     /// Keep all lines together (don't break within)
@@ -191,6 +193,7 @@ module DefaultStyles =
         RightIndent = 0.0<pt>
         SpaceBefore = 0.0<pt>
         SpaceAfter = 6.0<pt>
+        BackgroundColor = None
         KeepWithNext = false
         KeepTogether = false
     }
@@ -209,6 +212,7 @@ module DefaultStyles =
         RightIndent = 0.0<pt>
         SpaceBefore = 18.0<pt>
         SpaceAfter = 12.0<pt>
+        BackgroundColor = None
         KeepWithNext = true
         KeepTogether = true
     }
