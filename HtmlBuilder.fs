@@ -162,6 +162,12 @@ module HtmlBuilder =
     /// Convert SpanStyle to inline CSS
     let private spanStyleToCss (ss: SpanStyle) =
         let parts = ResizeArray<string>()
+        match ss.FontName with
+        | Some fontName -> parts.Add(sprintf "font-family: %s" (mapFontName fontName))
+        | None -> ()
+        match ss.FontSize with
+        | Some fontSize -> parts.Add(sprintf "font-size: %s" (ptToCss fontSize))
+        | None -> ()
         if ss.Bold then parts.Add("font-weight: bold")
         if ss.Italic then parts.Add("font-style: italic")
         match ss.Color with

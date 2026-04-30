@@ -124,18 +124,20 @@ module Layout =
                 else []
             else
                 // Determine font based on bold/italic flags
+                let baseFontName = spanStyle.FontName |> Option.defaultValue baseFont
                 let fontName =
                     match spanStyle.Bold, spanStyle.Italic with
-                    | true, true -> baseFont + "-BoldOblique"
-                    | true, false -> baseFont + "-Bold"
-                    | false, true -> baseFont + "-Oblique"
-                    | false, false -> baseFont
+                    | true, true -> baseFontName + "-BoldOblique"
+                    | true, false -> baseFontName + "-Bold"
+                    | false, true -> baseFontName + "-Oblique"
+                    | false, false -> baseFontName
 
                 // Adjust font size for super/subscript
+                let baseFontSize = spanStyle.FontSize |> Option.defaultValue fontSize
                 let effectiveFontSize =
                     match spanStyle.Baseline with
-                    | BaselineShift.Superscript | BaselineShift.Subscript -> fontSize * 0.7
-                    | BaselineShift.Normal -> fontSize
+                    | BaselineShift.Superscript | BaselineShift.Subscript -> baseFontSize * 0.7
+                    | BaselineShift.Normal -> baseFontSize
 
                 // Check for leading/trailing whitespace
                 let startsWithSpace = s.Length > 0 && System.Char.IsWhiteSpace(s.[0])
@@ -157,7 +159,7 @@ module Layout =
                     let styledBox = HItemBox (Box.styledText inlineStyle run)
 
                     // Add leading/trailing space glue as needed
-                    let metrics = shaper.GetMetrics baseFont fontSize
+                    let metrics = shaper.GetMetrics baseFontName baseFontSize
                     let space = Build.spaceGlue metrics
                     let withLeading = if startsWithSpace then [HItemGlue space; styledBox] else [styledBox]
                     let withTrailing = if endsWithSpace then withLeading @ [HItemGlue space] else withLeading
