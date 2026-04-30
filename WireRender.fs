@@ -141,6 +141,7 @@ module Render =
     let private addAsset (config: Typeset.Typeset.Config) (asset: Wire.Asset) =
         match asset.Kind with
         | Wire.Font -> { config with Fonts = config.Fonts.Add(asset.Id, Typeset.Typeset.FontBytes asset.Data) }
+        | Wire.FontRef -> config
         | Wire.Png
         | Wire.Jpeg ->
             match Typeset.ImageInfo.fromBytes asset.Data with

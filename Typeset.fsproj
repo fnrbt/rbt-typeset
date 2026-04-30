@@ -30,6 +30,7 @@
     <Compile Include="Render.fs" />
     <Compile Include="FontResources.fs" />
     <Compile Include="Typeset.fs" />
+    <Compile Include="WireFonts.fs" />
     <Compile Include="WireRender.fs" />
   </ItemGroup>
   <ItemGroup>
