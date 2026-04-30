@@ -24,6 +24,18 @@ type LayoutPolicy = {
     Table: TableLayoutPolicy
 }
 
+type private TableCellPlacement = {
+    StartColumn: int
+    ColSpan: int
+    RowSpan: int
+    Box: Box
+}
+
+type private TableRowPlan = {
+    Placements: TableCellPlacement list
+    Height: float<pt>
+}
+
 module TableLayoutPolicy =
     let private defaultResolveColumns contentWidth columns =
         let count = List.length columns
@@ -560,66 +572,128 @@ module Layout =
                 // Wrap with Cell to carry background/border style info
                 Box.cell cellStyle.BackgroundColor cellStyle.BorderTop cellStyle.BorderRight cellStyle.BorderBottom cellStyle.BorderLeft cellStyle.PaddingLeft cellStyle.PaddingRight contentBox
 
-            let mutable activeRowSpans = Map.empty<int, int>
+            let stretchCellHeight targetHeight box =
+                match box with
+                | Box.Cell (Box.VBox (items, w, h, d), bg, bt, br, bb, bl, pl, pr) when h < targetHeight ->
+                    let paddedContent = Box.VBox (items @ [VItemGlue (Glue.fixedWidth (targetHeight - h))], w, targetHeight, d)
+                    Box.Cell (paddedContent, bg, bt, br, bb, bl, pl, pr)
+                | _ -> box
 
-            // Layout a row
-            let layoutRow (row: TableRow) : Box =
-                let mutable colIdx = 0
-                let mutable newRowSpans = Map.empty<int, int>
-                let mutable rowItems = []
+            let layoutRows (rows: TableRow list) : Box list =
+                let mutable activeColumns = Map.empty<int, int>
+                let mutable plans = []
 
-                let skipOccupiedColumns () =
-                    while colIdx < numCols && activeRowSpans.ContainsKey colIdx do
-                        rowItems <- rowItems @ [HItemBox (Box.Kern colWidths.[colIdx])]
-                        colIdx <- colIdx + 1
+                rows
+                |> List.iter (fun row ->
+                    let mutable colIdx = 0
+                    let mutable newSpans = Map.empty<int, int>
+                    let mutable placements = []
 
-                row
-                |> List.iter (fun cell ->
+                    let skipOccupiedColumns () =
+                        while colIdx < numCols && activeColumns.ContainsKey colIdx do
+                            colIdx <- colIdx + 1
+
+                    row
+                    |> List.iter (fun cell ->
                         skipOccupiedColumns ()
                         let startCol = colIdx
                         let colSpan = tablePolicy.CellSpan cell
                         let rowSpan = tablePolicy.CellRowSpan cell
                         colIdx <- colIdx + colSpan
-                        rowItems <- rowItems @ [HItemBox (layoutCell startCol cell)]
+                        let placement = { StartColumn = startCol; ColSpan = colSpan; RowSpan = rowSpan; Box = layoutCell startCol cell }
+                        placements <- placements @ [placement]
                         if rowSpan > 1 then
                             for column in startCol .. startCol + colSpan - 1 do
-                                newRowSpans <- newRowSpans |> Map.add column (rowSpan - 1))
+                                newSpans <- newSpans |> Map.add column (rowSpan - 1))
 
-                let existingRowSpans =
-                    activeRowSpans
-                    |> Map.toList
-                    |> List.choose (fun (column, remaining) -> if remaining > 1 then Some (column, remaining - 1) else None)
+                    let rowHeight =
+                        placements
+                        |> List.map (fun placement -> Box.height placement.Box / float placement.RowSpan)
+                        |> List.fold max 0.0<pt>
+
+                    plans <- plans @ [{ Placements = placements; Height = rowHeight }]
+
+                    let existingSpans =
+                        activeColumns
+                        |> Map.toList
+                        |> List.choose (fun (column, remaining) -> if remaining > 1 then Some (column, remaining - 1) else None)
+                        |> Map.ofList
+                    activeColumns <-
+                        (existingSpans, newSpans |> Map.toList)
+                        ||> List.fold (fun spans (column, remaining) -> spans |> Map.add column remaining))
+
+                let planArray = plans |> List.toArray
+                let rowCount = planArray.Length
+
+                let spansEndingAt rowIndex =
+                    plans
+                    |> List.mapi (fun originRow plan ->
+                        plan.Placements
+                        |> List.choose (fun placement ->
+                            if placement.RowSpan > 1 && min (rowCount - 1) (originRow + placement.RowSpan - 1) = rowIndex then
+                                let totalHeight =
+                                    [originRow .. min (rowCount - 1) (originRow + placement.RowSpan - 1)]
+                                    |> List.sumBy (fun index -> planArray.[index].Height)
+                                Some { placement with Box = stretchCellHeight totalHeight placement.Box }
+                            else None))
+                    |> List.concat
+                    |> List.groupBy _.StartColumn
                     |> Map.ofList
-                activeRowSpans <-
-                    (existingRowSpans, newRowSpans |> Map.toList)
-                    ||> List.fold (fun spans (column, remaining) -> spans |> Map.add column remaining)
 
-                let cellBoxes = rowItems |> List.choose (function HItemBox (Box.Kern _) -> None | HItemBox box -> Some box | _ -> None)
+                let isOccupiedByEarlierSpan rowIndex column =
+                    plans
+                    |> List.mapi (fun originRow plan -> originRow, plan)
+                    |> List.exists (fun (originRow, plan) ->
+                        originRow < rowIndex &&
+                        plan.Placements
+                        |> List.exists (fun placement ->
+                            let endRow = min (rowCount - 1) (originRow + placement.RowSpan - 1)
+                            rowIndex <= endRow && column >= placement.StartColumn && column < placement.StartColumn + placement.ColSpan))
 
-                // Find max height for the row
-                let rowHeight =
-                    cellBoxes |> List.map Box.height |> List.fold max 0.0<pt>
+                planArray
+                |> Array.mapi (fun rowIndex plan ->
+                    let rowHeight = plan.Height
+                    let regularPlacements = plan.Placements |> List.filter (fun placement -> placement.RowSpan = 1) |> List.groupBy _.StartColumn |> Map.ofList
+                    let endingPlacements = spansEndingAt rowIndex
+                    let mutable colIdx = 0
+                    let mutable rowItems = []
 
-                // Adjust each cell to have the row height (for proper border alignment)
-                let adjustedCells = tablePolicy.AdjustRowCells cellBoxes
+                    while colIdx < numCols do
+                        match endingPlacements |> Map.tryFind colIdx with
+                        | Some (placement :: _) ->
+                            rowItems <- rowItems @ [HItemBox placement.Box]
+                            colIdx <- colIdx + placement.ColSpan
+                        | _ ->
+                            match regularPlacements |> Map.tryFind colIdx with
+                            | Some (placement :: _) ->
+                                rowItems <- rowItems @ [HItemBox placement.Box]
+                                colIdx <- colIdx + placement.ColSpan
+                            | _ when isOccupiedByEarlierSpan rowIndex colIdx ->
+                                rowItems <- rowItems @ [HItemBox (Box.Kern colWidths.[colIdx])]
+                                colIdx <- colIdx + 1
+                            | _ ->
+                                rowItems <- rowItems @ [HItemBox (Box.Kern colWidths.[colIdx])]
+                                colIdx <- colIdx + 1
 
-                // Create HBox with all cells
-                let mutable adjustedIndex = 0
-                let items =
-                    rowItems
-                    |> List.map (function
-                        | HItemBox (Box.Kern _ as kern) -> HItemBox kern
-                        | HItemBox _ ->
-                            let cell = adjustedCells.[adjustedIndex]
-                            adjustedIndex <- adjustedIndex + 1
-                            HItemBox cell
-                        | item -> item)
-                Box.HBox (items, ctx.ContentWidth, rowHeight, 0.0<pt>)
+                    let cellBoxes = rowItems |> List.choose (function HItemBox (Box.Kern _) -> None | HItemBox box -> Some box | _ -> None)
+                    let adjustedCells = tablePolicy.AdjustRowCells cellBoxes
+                    let mutable adjustedIndex = 0
+                    let items =
+                        rowItems
+                        |> List.map (function
+                            | HItemBox (Box.Kern _ as kern) -> HItemBox kern
+                            | HItemBox _ ->
+                                let cell = adjustedCells.[adjustedIndex]
+                                adjustedIndex <- adjustedIndex + 1
+                                HItemBox cell
+                            | item -> item)
+                    Box.HBox (items, ctx.ContentWidth, rowHeight, 0.0<pt>))
+                |> Array.toList
 
             // Layout all rows
-            let headerBoxes = tableDef.HeaderRows |> List.map layoutRow
-            let bodyBoxes = tableDef.BodyRows |> List.map layoutRow
-            let footerBoxes = tableDef.FooterRows |> List.map layoutRow
+            let headerBoxes = tableDef.HeaderRows |> layoutRows
+            let bodyBoxes = tableDef.BodyRows |> layoutRows
+            let footerBoxes = tableDef.FooterRows |> layoutRows
 
             // Convert to VItems
             // Header rows are plain VItemBox (not repeated)
