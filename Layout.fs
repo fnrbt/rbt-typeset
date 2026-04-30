@@ -696,14 +696,12 @@ module Layout =
             let footerRows = tableDef.FooterRows |> layoutRows
             let headerBoxes = headerRows |> List.map fst
 
-            // Convert to VItems
-            // Header rows are plain VItemBox (not repeated)
-            // Body and footer rows are VItemTableRow (carry header reference for repetition)
-            let headerItems = headerBoxes |> List.map VItemBox
+            // Body and footer rows carry header references; the page breaker places
+            // headers with the first row and repeats them on continuation pages.
             let bodyItems = bodyRows |> List.map (fun (rowBox, canSplit) -> VItemTableRow (rowBox, headerBoxes, canSplit))
             let footerItems = footerRows |> List.map (fun (rowBox, canSplit) -> VItemTableRow (rowBox, headerBoxes, canSplit))
 
-            let result = headerItems @ bodyItems @ footerItems
+            let result = bodyItems @ footerItems
 
             // Add spacing before/after table
             [VItemGlue (Glue.fixedWidth tableDef.SpaceBefore)]
