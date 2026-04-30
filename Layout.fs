@@ -15,6 +15,7 @@ open Typeset.Document
 type TableLayoutPolicy = {
     ResolveColumns: float<pt> -> ColumnDef list -> float<pt> list
     CellSpan: TableCell -> int
+    CellRowSpan: TableCell -> int
     CellStyle: StyleSheet -> TableCell -> TableCellStyle
     AdjustRowCells: Box list -> Box list
 }
@@ -34,6 +35,9 @@ module TableLayoutPolicy =
 
     let private defaultCellSpan (cell: TableCell) =
         max 1 cell.ColSpan
+
+    let private defaultCellRowSpan (cell: TableCell) =
+        max 1 cell.RowSpan
 
     let private defaultCellStyle stylesheet cell =
         cell.Style |> Option.defaultValue stylesheet.TableCell
@@ -58,6 +62,7 @@ module TableLayoutPolicy =
     let defaults = {
         ResolveColumns = defaultResolveColumns
         CellSpan = defaultCellSpan
+        CellRowSpan = defaultCellRowSpan
         CellStyle = defaultCellStyle
         AdjustRowCells = defaultAdjustRowCells
     }
@@ -555,15 +560,41 @@ module Layout =
                 // Wrap with Cell to carry background/border style info
                 Box.cell cellStyle.BackgroundColor cellStyle.BorderTop cellStyle.BorderRight cellStyle.BorderBottom cellStyle.BorderLeft cellStyle.PaddingLeft cellStyle.PaddingRight contentBox
 
+            let mutable activeRowSpans = Map.empty<int, int>
+
             // Layout a row
             let layoutRow (row: TableRow) : Box =
                 let mutable colIdx = 0
-                let cellBoxes =
-                    row
-                    |> List.map (fun cell ->
+                let mutable newRowSpans = Map.empty<int, int>
+                let mutable rowItems = []
+
+                let skipOccupiedColumns () =
+                    while colIdx < numCols && activeRowSpans.ContainsKey colIdx do
+                        rowItems <- rowItems @ [HItemBox (Box.Kern colWidths.[colIdx])]
+                        colIdx <- colIdx + 1
+
+                row
+                |> List.iter (fun cell ->
+                        skipOccupiedColumns ()
                         let startCol = colIdx
-                        colIdx <- colIdx + tablePolicy.CellSpan cell
-                        layoutCell startCol cell)
+                        let colSpan = tablePolicy.CellSpan cell
+                        let rowSpan = tablePolicy.CellRowSpan cell
+                        colIdx <- colIdx + colSpan
+                        rowItems <- rowItems @ [HItemBox (layoutCell startCol cell)]
+                        if rowSpan > 1 then
+                            for column in startCol .. startCol + colSpan - 1 do
+                                newRowSpans <- newRowSpans |> Map.add column (rowSpan - 1))
+
+                let existingRowSpans =
+                    activeRowSpans
+                    |> Map.toList
+                    |> List.choose (fun (column, remaining) -> if remaining > 1 then Some (column, remaining - 1) else None)
+                    |> Map.ofList
+                activeRowSpans <-
+                    (existingRowSpans, newRowSpans |> Map.toList)
+                    ||> List.fold (fun spans (column, remaining) -> spans |> Map.add column remaining)
+
+                let cellBoxes = rowItems |> List.choose (function HItemBox (Box.Kern _) -> None | HItemBox box -> Some box | _ -> None)
 
                 // Find max height for the row
                 let rowHeight =
@@ -573,7 +604,16 @@ module Layout =
                 let adjustedCells = tablePolicy.AdjustRowCells cellBoxes
 
                 // Create HBox with all cells
-                let items = adjustedCells |> List.map HItemBox
+                let mutable adjustedIndex = 0
+                let items =
+                    rowItems
+                    |> List.map (function
+                        | HItemBox (Box.Kern _ as kern) -> HItemBox kern
+                        | HItemBox _ ->
+                            let cell = adjustedCells.[adjustedIndex]
+                            adjustedIndex <- adjustedIndex + 1
+                            HItemBox cell
+                        | item -> item)
                 Box.HBox (items, ctx.ContentWidth, rowHeight, 0.0<pt>)
 
             // Layout all rows

@@ -44,6 +44,7 @@ let private sampleDoc assets =
     let cell = {
         Style = { Defaults.cellStyle with Background = Some (Color.rgba 240 240 240 255); BorderBottom = Some stroke; PaddingLeft = pt 5.0 }
         ColSpan = 1
+        RowSpan = 2
         Blocks = [ Paragraph paragraph ]
     }
     let table = {
@@ -67,7 +68,7 @@ let private sampleDoc assets =
         ]
     }
     {
-        Version = 9
+        Version = 10
         Page = { Defaults.page with MarginTop = pt 36.0 }
         Assets = assets
         Blocks = [ Paragraph paragraph; Table table; ImageBlock ("img-a", pt 64.0, pt 32.0); DrawingBlock drawing ]
@@ -94,7 +95,7 @@ let private stableRoundtrip () =
 
 let private rejectsUnsupportedEncodeVersion () =
     let doc = sampleDoc []
-    assertThrows<ArgumentException> "Unsupported encode version should fail" (fun () -> encode { doc with Version = 10 } |> ignore)
+    assertThrows<ArgumentException> "Unsupported encode version should fail" (fun () -> encode { doc with Version = 11 } |> ignore)
 
 let private rejectsMalformedPayloads () =
     let doc = sampleDoc []
@@ -105,7 +106,7 @@ let private rejectsMalformedPayloads () =
 
     let badVersion = Array.copy bytes
     // Header is a length-prefixed magic byte array: 4-byte length + 8-byte magic + 4-byte version.
-    badVersion.[15] <- 10uy
+    badVersion.[15] <- 11uy
     assertThrows<InvalidDataException> "Unsupported decode version should fail" (fun () -> decode badVersion |> ignore)
 
     let trailing = Array.append bytes [| 0uy |]
@@ -113,7 +114,7 @@ let private rejectsMalformedPayloads () =
 
 let private rendersPdf () =
     let doc = {
-        Version = 9
+        Version = 10
         Page = Defaults.page
         Assets = []
         Blocks = [
@@ -136,7 +137,7 @@ let private rendersPdf () =
 let private rendersInlineImageParagraph () =
     let png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8/5+hnoEIwDiqkL4KAejfB/hZGqLkAAAAAElFTkSuQmCC")
     let doc = {
-        Version = 9
+        Version = 10
         Page = Defaults.page
         Assets = [ { Id = "img-a"; Kind = Png; Data = png } ]
         Blocks = [
@@ -159,7 +160,7 @@ let private rendersInlineImageParagraph () =
 let private rendersServerFontRef () =
     let style = { Defaults.textStyle with FontName = "Calibri-BoldItalic" }
     let doc = {
-        Version = 9
+        Version = 10
         Page = Defaults.page
         Assets = [ FontRefs.assetForFace "Calibri-BoldItalic" |> Option.get ]
         Blocks = [
@@ -210,6 +211,34 @@ let private laysOutColspanFromLogicalColumns () =
     let widths = row |> List.map HItem.width
     assertTrue "A cell after a colspan should start at the next logical column" (widths = [110.0<pt>; 70.0<pt>])
 
+let private laysOutRowsWithActiveRowspans () =
+    let columns = [
+        Table.column (Fixed 50.0<pt>) Breaking.RaggedRight
+        Table.column (Fixed 60.0<pt>) Breaking.RaggedRight
+    ]
+    let rawCell = Table.cell [Raw [Box.Kern 1.0<pt>]]
+    let doc =
+        { Document.empty with
+            Elements = [
+                Element.Table {
+                    Columns = columns
+                    HeaderRows = []
+                    BodyRows = [[{ rawCell with RowSpan = 2 }; rawCell]; [rawCell]]
+                    FooterRows = []
+                    SpaceBefore = 0.0<pt>
+                    SpaceAfter = 0.0<pt>
+                }
+            ] }
+    let shaper = NativeShaper.fromFonts Map.empty
+    let items = Layout.layoutDocument shaper doc
+    let rows =
+        items
+        |> List.choose (function
+            | VItemTableRow (Box.HBox (cells, _, _, _), _) -> Some cells
+            | _ -> None)
+    let secondRowWidths = rows.[1] |> List.map HItem.width
+    assertTrue "A row after an active rowspan should skip occupied logical columns" (secondRowWidths = [50.0<pt>; 60.0<pt>])
+
 let private supportsTableLayoutPolicyCallbacks () =
     let columns = [
         Table.column Content Breaking.RaggedRight
@@ -254,5 +283,6 @@ let main _ =
     rendersInlineImageParagraph ()
     rendersServerFontRef ()
     laysOutColspanFromLogicalColumns ()
+    laysOutRowsWithActiveRowspans ()
     supportsTableLayoutPolicyCallbacks ()
     0

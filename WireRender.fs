@@ -114,7 +114,7 @@ module Render =
     and private toCell (cell: Wire.TableCell) : Document.TableCell = {
         Content = cell.Blocks |> List.collect toElements
         ColSpan = max 1 cell.ColSpan
-        RowSpan = 1
+        RowSpan = max 1 cell.RowSpan
         Style = Some (toCellStyle cell.Style)
     }
 
