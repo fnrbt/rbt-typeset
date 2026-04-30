@@ -144,8 +144,7 @@ module Render =
         // Baseline adjustment for super/subscript
         let adjustedY =
             match style.Baseline with
-            | SuperscriptBaseline -> y + run.FontSize * 0.35  // Shift up
-            | SubscriptBaseline -> y - run.FontSize * 0.15   // Shift down
+            | BaselineShift shift -> y + shift
             | NormalBaseline -> y
 
         // Text color with alpha support

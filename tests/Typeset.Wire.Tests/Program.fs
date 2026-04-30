@@ -36,7 +36,9 @@ let private sampleDoc assets =
         Blocks = [ Paragraph paragraph ]
     }
     let table = {
-        Columns = [ pt 120.0; pt 240.0 ]
+        Columns = [ { Width = pt 120.0; Alignment = Left }; { Width = pt 240.0; Alignment = Right } ]
+        SpaceBefore = pt 2.0
+        SpaceAfter = pt 3.0
         HeaderRows = [ [ cell; cell ] ]
         BodyRows = [ [ cell; cell ] ]
         FooterRows = []
@@ -54,7 +56,7 @@ let private sampleDoc assets =
         ]
     }
     {
-        Version = 3
+        Version = 4
         Page = { Defaults.page with MarginTop = pt 36.0 }
         Assets = assets
         Blocks = [ Paragraph paragraph; Table table; ImageBlock ("img-a", pt 64.0, pt 32.0); DrawingBlock drawing ]
@@ -80,7 +82,7 @@ let private stableRoundtrip () =
 
 let private rejectsUnsupportedEncodeVersion () =
     let doc = sampleDoc []
-    assertThrows<ArgumentException> "Unsupported encode version should fail" (fun () -> encode { doc with Version = 4 } |> ignore)
+    assertThrows<ArgumentException> "Unsupported encode version should fail" (fun () -> encode { doc with Version = 5 } |> ignore)
 
 let private rejectsMalformedPayloads () =
     let doc = sampleDoc []
@@ -91,7 +93,7 @@ let private rejectsMalformedPayloads () =
 
     let badVersion = Array.copy bytes
     // Header is a length-prefixed magic byte array: 4-byte length + 8-byte magic + 4-byte version.
-    badVersion.[15] <- 4uy
+    badVersion.[15] <- 5uy
     assertThrows<InvalidDataException> "Unsupported decode version should fail" (fun () -> decode badVersion |> ignore)
 
     let trailing = Array.append bytes [| 0uy |]
@@ -99,7 +101,7 @@ let private rejectsMalformedPayloads () =
 
 let private rendersPdf () =
     let doc = {
-        Version = 3
+        Version = 4
         Page = Defaults.page
         Assets = []
         Blocks = [
@@ -120,7 +122,7 @@ let private rendersPdf () =
 let private rendersInlineImageParagraph () =
     let png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8/5+hnoEIwDiqkL4KAejfB/hZGqLkAAAAAElFTkSuQmCC")
     let doc = {
-        Version = 3
+        Version = 4
         Page = Defaults.page
         Assets = [ { Id = "img-a"; Kind = Png; Data = png } ]
         Blocks = [

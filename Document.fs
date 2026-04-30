@@ -114,8 +114,7 @@ and TextDecoration =
 /// Baseline shift for super/subscript
 and BaselineShift =
     | Normal
-    | Superscript
-    | Subscript
+    | Shift of float<pt>
 
 /// Flexible span style for combining multiple attributes
 and SpanStyle = {
@@ -238,15 +237,15 @@ module SpanStyle =
     let highlighted bg = { plain with Background = Some bg }
     let underline = { plain with Decoration = Underline }
     let strikethrough = { plain with Decoration = Strikethrough }
-    let superscript = { plain with Baseline = Superscript }
-    let subscript = { plain with Baseline = Subscript }
+    let superscript = { plain with Baseline = Shift 4.0<pt> }
+    let subscript = { plain with Baseline = Shift -2.0<pt> }
     /// Combine multiple styles
     let withColor color (style: SpanStyle) = { style with Color = Some color }
     let withBackground bg (style: SpanStyle) = { style with Background = Some bg }
     let withUnderline (style: SpanStyle) = { style with Decoration = Underline }
     let withStrikethrough (style: SpanStyle) = { style with Decoration = Strikethrough }
-    let asSuperscript (style: SpanStyle) = { style with Baseline = Superscript }
-    let asSubscript (style: SpanStyle) = { style with Baseline = Subscript }
+    let asSuperscript (style: SpanStyle) = { style with Baseline = Shift 4.0<pt> }
+    let asSubscript (style: SpanStyle) = { style with Baseline = Shift -2.0<pt> }
 
 /// A complete document
 type Document = {

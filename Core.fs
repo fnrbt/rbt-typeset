@@ -297,8 +297,7 @@ module Render =
 
         let adjustedY =
             match style.Baseline with
-            | SuperscriptBaseline -> y + run.FontSize * 0.35
-            | SubscriptBaseline -> y - run.FontSize * 0.15
+            | BaselineShift shift -> y + shift
             | NormalBaseline -> y
 
         background @ [DrawCommand.DrawText (run, style, x, adjustedY)] @ renderTextDecoration run style x y

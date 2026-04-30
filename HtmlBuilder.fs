@@ -182,8 +182,8 @@ module HtmlBuilder =
         | UnderlineStrikethrough -> parts.Add("text-decoration: underline line-through")
         | NoDecoration -> ()
         match ss.Baseline with
-        | Superscript -> parts.Add("vertical-align: super; font-size: 0.8em")
-        | Subscript -> parts.Add("vertical-align: sub; font-size: 0.8em")
+        | Shift shift when shift <> 0.0<pt> -> parts.Add(sprintf "vertical-align: %.3fpt" (float shift))
+        | Shift _ -> ()
         | Normal -> ()
         if parts.Count = 0 then None
         else Some (String.Join("; ", parts))
