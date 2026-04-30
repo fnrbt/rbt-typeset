@@ -40,30 +40,55 @@ module FontRefs =
 
     let tryBuiltin reference = builtinFonts |> Map.tryFind reference
 
-    let private builtinReferenceForFace = function
-        | "Inter" | "Helvetica" -> Some "builtin:inter-regular"
-        | "Inter-Bold" | "Helvetica-Bold" -> Some "builtin:inter-bold"
-        | "Inter-Italic" | "Inter-Oblique" | "Helvetica-Italic" | "Helvetica-Oblique" -> Some "builtin:inter-italic"
-        | "Inter-BoldItalic" | "Inter-BoldOblique" | "Helvetica-BoldItalic" | "Helvetica-BoldOblique" -> Some "builtin:inter-bolditalic"
-        | _ -> None
+    let private wordSansFamilies =
+        Set.ofList [
+            "aptos"; "aptos display"; "aptos body"; "arial"; "arialmt"; "calibri"; "calibri light"; "helvetica"; "inter"; "segoe ui"
+            "cambria"; "georgia"; "times"; "times new roman"
+            "consolas"; "courier"; "courier new"
+        ]
+
+    let private stripSuffix suffix (value: string) =
+        if value.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) then Some (value.Substring(0, value.Length - suffix.Length)) else None
+
+    let private splitFace (face: string) =
+        match stripSuffix "-BoldItalic" face |> Option.orElseWith (fun () -> stripSuffix "-BoldOblique" face) with
+        | Some family -> family, "builtin:inter-bolditalic"
+        | None ->
+            match stripSuffix "-Italic" face |> Option.orElseWith (fun () -> stripSuffix "-Oblique" face) with
+            | Some family -> family, "builtin:inter-italic"
+            | None ->
+                match stripSuffix "-Bold" face with
+                | Some family -> family, "builtin:inter-bold"
+                | None -> face, "builtin:inter-regular"
+
+    let referenceForFace face =
+        let family, reference = splitFace face
+        if wordSansFamilies.Contains(family.Trim().ToLowerInvariant()) then Some reference else None
 
     let assetForFace face =
-        builtinReferenceForFace face
+        referenceForFace face
         |> Option.map (fun reference -> { Id = face; Kind = FontRef; Data = referenceBytes reference })
+
+    let private configuredFaces =
+        [
+            "Aptos"; "Aptos Display"; "Aptos Body"; "Arial"; "ArialMT"; "Calibri"; "Calibri Light"; "Cambria"; "Consolas"; "Courier"; "Courier New"; "Georgia"; "Helvetica"; "Inter"; "Segoe UI"; "Times"; "Times New Roman"
+        ]
+
+    let private faceVariants family =
+        [
+            family, "builtin:inter-regular"
+            family + "-Bold", "builtin:inter-bold"
+            family + "-Italic", "builtin:inter-italic"
+            family + "-BoldItalic", "builtin:inter-bolditalic"
+        ]
 
     let builtinConfig () : global.Typeset.Typeset.Config =
         { global.Typeset.Typeset.defaultConfig with
             Fonts =
-                Map.ofList [
-                    "Inter", global.Typeset.Typeset.FontBytes (global.Typeset.FontResources.interRegularBytes ())
-                    "Inter-Bold", global.Typeset.Typeset.FontBytes (global.Typeset.FontResources.interBoldBytes ())
-                    "Inter-Italic", global.Typeset.Typeset.FontBytes (global.Typeset.FontResources.interItalicBytes ())
-                    "Inter-BoldItalic", global.Typeset.Typeset.FontBytes (global.Typeset.FontResources.interBoldItalicBytes ())
-                    "Helvetica", global.Typeset.Typeset.FontBytes (global.Typeset.FontResources.interRegularBytes ())
-                    "Helvetica-Bold", global.Typeset.Typeset.FontBytes (global.Typeset.FontResources.interBoldBytes ())
-                    "Helvetica-Italic", global.Typeset.Typeset.FontBytes (global.Typeset.FontResources.interItalicBytes ())
-                    "Helvetica-BoldItalic", global.Typeset.Typeset.FontBytes (global.Typeset.FontResources.interBoldItalicBytes ())
-                ] }
+                configuredFaces
+                |> List.collect faceVariants
+                |> List.choose (fun (face, reference) -> tryBuiltin reference |> Option.map (fun font -> face, global.Typeset.Typeset.FontBytes font.Data))
+                |> Map.ofList }
 
     let resolveFontRefs (resolver: string -> ServerFont option) (config: global.Typeset.Typeset.Config) (doc: Document) =
         doc.Assets

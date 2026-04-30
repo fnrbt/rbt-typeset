@@ -145,11 +145,11 @@ let private rendersInlineImageParagraph () =
     assertTrue "Wire renderer should preserve image-only paragraphs" (pdf.Length > 4 && pdf.[0..3] = [| byte '%'; byte 'P'; byte 'D'; byte 'F' |])
 
 let private rendersServerFontRef () =
-    let style = { Defaults.textStyle with FontName = "server-inter-test" }
+    let style = { Defaults.textStyle with FontName = "Calibri-BoldItalic" }
     let doc = {
         Version = 6
         Page = Defaults.page
-        Assets = [ { Id = "server-inter-test"; Kind = FontRef; Data = FontRefs.referenceBytes "builtin:inter-regular" } ]
+        Assets = [ FontRefs.assetForFace "Calibri-BoldItalic" |> Option.get ]
         Blocks = [
             Paragraph {
                 Style = style
