@@ -18,18 +18,7 @@ let private assertThrows<'exn when 'exn :> exn> message action =
 let private pt = Length.ofPoints
 
 let private renderConfig () =
-    { Typeset.Typeset.defaultConfig with
-        Fonts =
-            Map.ofList [
-                "Helvetica", Typeset.Typeset.FontBytes (Typeset.FontResources.interRegularBytes ())
-                "Helvetica-Bold", Typeset.Typeset.FontBytes (Typeset.FontResources.interBoldBytes ())
-                "Helvetica-Italic", Typeset.Typeset.FontBytes (Typeset.FontResources.interItalicBytes ())
-                "Helvetica-BoldItalic", Typeset.Typeset.FontBytes (Typeset.FontResources.interBoldItalicBytes ())
-                "Inter", Typeset.Typeset.FontBytes (Typeset.FontResources.interRegularBytes ())
-                "Inter-Bold", Typeset.Typeset.FontBytes (Typeset.FontResources.interBoldBytes ())
-                "Inter-Italic", Typeset.Typeset.FontBytes (Typeset.FontResources.interItalicBytes ())
-                "Inter-BoldItalic", Typeset.Typeset.FontBytes (Typeset.FontResources.interBoldItalicBytes ())
-            ] }
+    FontRefs.builtinConfig ()
 
 let private sampleDoc assets =
     let blue = Color.rgb 40 80 160
@@ -70,7 +59,7 @@ let private sampleDoc assets =
         ]
     }
     {
-        Version = 5
+        Version = 6
         Page = { Defaults.page with MarginTop = pt 36.0 }
         Assets = assets
         Blocks = [ Paragraph paragraph; Table table; ImageBlock ("img-a", pt 64.0, pt 32.0); DrawingBlock drawing ]
@@ -79,11 +68,12 @@ let private sampleDoc assets =
 let private canonicalAssetOrder () =
     let doc = sampleDoc [
         { Id = "z-font"; Kind = Font; Data = [| 9uy; 9uy |] }
+        { Id = "a-font-ref"; Kind = FontRef; Data = FontRefs.referenceBytes "builtin:inter-regular" }
         { Id = "img-a"; Kind = Png; Data = [| 1uy; 2uy; 3uy |] }
     ]
     let bytes = encode doc
     let decoded = decode bytes
-    assertTrue "Assets should decode in canonical Id order" (decoded.Assets |> List.map _.Id = [ "img-a"; "z-font" ])
+    assertTrue "Assets should decode in canonical Id order" (decoded.Assets |> List.map _.Id = [ "a-font-ref"; "img-a"; "z-font" ])
     assertTrue "Canonical asset order should be byte-stable" (bytes = encode decoded)
 
 let private stableRoundtrip () =
@@ -96,7 +86,7 @@ let private stableRoundtrip () =
 
 let private rejectsUnsupportedEncodeVersion () =
     let doc = sampleDoc []
-    assertThrows<ArgumentException> "Unsupported encode version should fail" (fun () -> encode { doc with Version = 6 } |> ignore)
+    assertThrows<ArgumentException> "Unsupported encode version should fail" (fun () -> encode { doc with Version = 7 } |> ignore)
 
 let private rejectsMalformedPayloads () =
     let doc = sampleDoc []
@@ -107,7 +97,7 @@ let private rejectsMalformedPayloads () =
 
     let badVersion = Array.copy bytes
     // Header is a length-prefixed magic byte array: 4-byte length + 8-byte magic + 4-byte version.
-    badVersion.[15] <- 6uy
+    badVersion.[15] <- 7uy
     assertThrows<InvalidDataException> "Unsupported decode version should fail" (fun () -> decode badVersion |> ignore)
 
     let trailing = Array.append bytes [| 0uy |]
@@ -115,7 +105,7 @@ let private rejectsMalformedPayloads () =
 
 let private rendersPdf () =
     let doc = {
-        Version = 5
+        Version = 6
         Page = Defaults.page
         Assets = []
         Blocks = [
@@ -136,7 +126,7 @@ let private rendersPdf () =
 let private rendersInlineImageParagraph () =
     let png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8/5+hnoEIwDiqkL4KAejfB/hZGqLkAAAAAElFTkSuQmCC")
     let doc = {
-        Version = 5
+        Version = 6
         Page = Defaults.page
         Assets = [ { Id = "img-a"; Kind = Png; Data = png } ]
         Blocks = [
@@ -154,6 +144,28 @@ let private rendersInlineImageParagraph () =
     let pdf = Render.toPdfBytes (renderConfig ()) doc
     assertTrue "Wire renderer should preserve image-only paragraphs" (pdf.Length > 4 && pdf.[0..3] = [| byte '%'; byte 'P'; byte 'D'; byte 'F' |])
 
+let private rendersServerFontRef () =
+    let style = { Defaults.textStyle with FontName = "server-inter-test" }
+    let doc = {
+        Version = 6
+        Page = Defaults.page
+        Assets = [ { Id = "server-inter-test"; Kind = FontRef; Data = FontRefs.referenceBytes "builtin:inter-regular" } ]
+        Blocks = [
+            Paragraph {
+                Style = style
+                Alignment = Left
+                SpaceBefore = pt 0.0
+                SpaceAfter = pt 6.0
+                LeftIndent = pt 0.0
+                RightIndent = pt 0.0
+                Inlines = [ Text ("Rendered through a server font reference.", style) ]
+            }
+        ]
+    }
+    let config = FontRefs.resolveBuiltinFontRefs Typeset.Typeset.defaultConfig doc
+    let pdf = Render.toPdfBytes config doc
+    assertTrue "Wire renderer should render server-resolved font refs" (pdf.Length > 4 && pdf.[0..3] = [| byte '%'; byte 'P'; byte 'D'; byte 'F' |])
+
 [<EntryPoint>]
 let main _ =
     stableRoundtrip ()
@@ -162,4 +174,5 @@ let main _ =
     rejectsMalformedPayloads ()
     rendersPdf ()
     rendersInlineImageParagraph ()
+    rendersServerFontRef ()
     0

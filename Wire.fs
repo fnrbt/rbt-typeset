@@ -24,6 +24,7 @@ type AssetKind =
     | Png
     | Jpeg
     | Font
+    | FontRef
 
 type Asset = {
     Id: string
@@ -216,7 +217,7 @@ module Defaults =
 
 module Codec =
     let private magic = Encoding.ASCII.GetBytes("TSETWIRE")
-    let private formatVersion = 5
+    let private formatVersion = 6
 
     type private Writer() =
         let stream = new MemoryStream()
@@ -313,8 +314,8 @@ module Codec =
     let private readColor (r: Reader) : Color =
         { R = byte (r.Byte()); G = byte (r.Byte()); B = byte (r.Byte()); A = byte (r.Byte()) }
 
-    let private assetKindTag = function Png -> 1 | Jpeg -> 2 | Font -> 3
-    let private assetKindOfTag = function 1 -> Png | 2 -> Jpeg | 3 -> Font | value -> invalidTag "asset kind" value
+    let private assetKindTag = function Png -> 1 | Jpeg -> 2 | Font -> 3 | FontRef -> 4
+    let private assetKindOfTag = function 1 -> Png | 2 -> Jpeg | 3 -> Font | 4 -> FontRef | value -> invalidTag "asset kind" value
     let private decorationTag = function NoDecoration -> 0 | Underline -> 1 | Strikethrough -> 2 | UnderlineStrikethrough -> 3
     let private decorationOfTag = function 0 -> NoDecoration | 1 -> Underline | 2 -> Strikethrough | 3 -> UnderlineStrikethrough | value -> invalidTag "decoration" value
     let private alignmentTag = function Left -> 0 | Center -> 1 | Right -> 2 | Justify -> 3
