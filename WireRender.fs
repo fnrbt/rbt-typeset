@@ -37,6 +37,7 @@ module Render =
             RightIndent = toPt para.RightIndent
             SpaceBefore = toPt para.SpaceBefore
             SpaceAfter = toPt para.SpaceAfter
+            BackgroundColor = para.Background |> Option.map toColor
             KeepWithNext = false
             KeepTogether = false
         }
