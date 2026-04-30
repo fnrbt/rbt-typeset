@@ -210,6 +210,40 @@ let private laysOutColspanFromLogicalColumns () =
     let widths = row |> List.map HItem.width
     assertTrue "A cell after a colspan should start at the next logical column" (widths = [110.0<pt>; 70.0<pt>])
 
+let private supportsTableLayoutPolicyCallbacks () =
+    let columns = [
+        Table.column Content Breaking.RaggedRight
+        Table.column Content Breaking.RaggedRight
+        Table.column Content Breaking.RaggedRight
+    ]
+    let rawCell = Table.cell [Raw [Box.Kern 1.0<pt>]]
+    let doc =
+        { Document.empty with
+            Elements = [
+                Element.Table {
+                    Columns = columns
+                    HeaderRows = []
+                    BodyRows = [[{ rawCell with ColSpan = 2 }; rawCell]]
+                    FooterRows = []
+                    SpaceBefore = 0.0<pt>
+                    SpaceAfter = 0.0<pt>
+                }
+            ] }
+    let policy =
+        { LayoutPolicy.defaults with
+            Table =
+                { LayoutPolicy.defaults.Table with
+                    ResolveColumns = fun _ _ -> [25.0<pt>; 35.0<pt>; 45.0<pt>] } }
+    let shaper = NativeShaper.fromFonts Map.empty
+    let items = Layout.layoutDocumentWithPolicy policy shaper doc
+    let row =
+        items
+        |> List.pick (function
+            | VItemTableRow (Box.HBox (cells, _, _, _), _) -> Some cells
+            | _ -> None)
+    let widths = row |> List.map HItem.width
+    assertTrue "Custom table policy should resolve generic column widths" (widths = [60.0<pt>; 45.0<pt>])
+
 [<EntryPoint>]
 let main _ =
     stableRoundtrip ()
@@ -220,4 +254,5 @@ let main _ =
     rendersInlineImageParagraph ()
     rendersServerFontRef ()
     laysOutColspanFromLogicalColumns ()
+    supportsTableLayoutPolicyCallbacks ()
     0
