@@ -9,10 +9,69 @@ open Typeset.Styles
 open Typeset.Pages
 open Typeset.Document
 
+/// Generic table layout callbacks. Source-specific adapters should resolve their
+/// own semantics before producing Document tables or provide callbacks with
+/// generic names, not source-format concepts.
+type TableLayoutPolicy = {
+    ResolveColumns: float<pt> -> ColumnDef list -> float<pt> list
+    CellSpan: TableCell -> int
+    CellStyle: StyleSheet -> TableCell -> TableCellStyle
+    AdjustRowCells: Box list -> Box list
+}
+
+type LayoutPolicy = {
+    Table: TableLayoutPolicy
+}
+
+module TableLayoutPolicy =
+    let private defaultResolveColumns contentWidth columns =
+        let count = List.length columns
+        if count = 0 then
+            []
+        else
+            columns |> List.map (fun col ->
+                Dim.resolve contentWidth (contentWidth / float count) col.Width)
+
+    let private defaultCellSpan (cell: TableCell) =
+        max 1 cell.ColSpan
+
+    let private defaultCellStyle stylesheet cell =
+        cell.Style |> Option.defaultValue stylesheet.TableCell
+
+    let private defaultAdjustRowCells cellBoxes =
+        let rowHeight = cellBoxes |> List.map Box.height |> List.fold max 0.0<pt>
+        cellBoxes |> List.map (fun cellBox ->
+            match cellBox with
+            | Box.Cell (content, bg, bt, br, bb, bl, pl, pr) ->
+                let contentHeight = Box.height content
+                if contentHeight < rowHeight then
+                    match content with
+                    | Box.VBox (items, w, _, d) ->
+                        let padding = rowHeight - contentHeight
+                        let paddedItems = items @ [VItemGlue (Glue.fixedWidth padding)]
+                        let paddedContent = Box.VBox (paddedItems, w, rowHeight, d)
+                        Box.Cell (paddedContent, bg, bt, br, bb, bl, pl, pr)
+                    | _ -> cellBox
+                else cellBox
+            | _ -> cellBox)
+
+    let defaults = {
+        ResolveColumns = defaultResolveColumns
+        CellSpan = defaultCellSpan
+        CellStyle = defaultCellStyle
+        AdjustRowCells = defaultAdjustRowCells
+    }
+
+module LayoutPolicy =
+    let defaults = {
+        Table = TableLayoutPolicy.defaults
+    }
+
 /// Layout context
 type LayoutContext = {
     Shaper: IShaper
     Stylesheet: StyleSheet
+    Policy: LayoutPolicy
     ContentWidth: float<pt>
     LineBreakParams: LineBreakParams
     /// Optional hyphenation function
@@ -30,6 +89,7 @@ module LayoutContext =
         {
             Shaper = shaper
             Stylesheet = doc.Stylesheet
+            Policy = LayoutPolicy.defaults
             ContentWidth = contentWidth
             LineBreakParams = { LineBreakParams.defaults with LineWidth = contentWidth }
             Hyphenate = None
@@ -51,6 +111,9 @@ module LayoutContext =
 
     let withImages images ctx =
         { ctx with Images = images }
+
+    let withPolicy policy ctx =
+        { ctx with Policy = policy }
 
 /// Layout functions
 module Layout =
@@ -457,19 +520,15 @@ module Layout =
             let numCols = List.length columns
 
             // Calculate column widths
-            let colWidths =
-                if numCols = 0 then
-                    []
-                else
-                    columns |> List.map (fun col ->
-                        Dim.resolve ctx.ContentWidth (ctx.ContentWidth / float numCols) col.Width)
+            let tablePolicy = ctx.Policy.Table
+            let colWidths = tablePolicy.ResolveColumns ctx.ContentWidth columns
 
             // Layout a single cell
             let layoutCell (colIdx: int) (cell: TableCell) : Box =
-                let cellStyle = cell.Style |> Option.defaultValue ctx.Stylesheet.TableCell
+                let cellStyle = tablePolicy.CellStyle ctx.Stylesheet cell
                 let cellWidth =
                     // Handle colspan
-                    [colIdx .. colIdx + max 1 cell.ColSpan - 1]
+                    [colIdx .. colIdx + tablePolicy.CellSpan cell - 1]
                     |> List.sumBy (fun i -> if i < numCols then colWidths.[i] else 0.0<pt>)
 
                 let innerWidth = cellWidth - cellStyle.PaddingLeft - cellStyle.PaddingRight
@@ -503,7 +562,7 @@ module Layout =
                     row
                     |> List.map (fun cell ->
                         let startCol = colIdx
-                        colIdx <- colIdx + max 1 cell.ColSpan
+                        colIdx <- colIdx + tablePolicy.CellSpan cell
                         layoutCell startCol cell)
 
                 // Find max height for the row
@@ -511,22 +570,7 @@ module Layout =
                     cellBoxes |> List.map Box.height |> List.fold max 0.0<pt>
 
                 // Adjust each cell to have the row height (for proper border alignment)
-                let adjustedCells =
-                    cellBoxes |> List.map (fun cellBox ->
-                        match cellBox with
-                        | Box.Cell (content, bg, bt, br, bb, bl, pl, pr) ->
-                            let contentHeight = Box.height content
-                            if contentHeight < rowHeight then
-                                // Add padding to make content height match row height
-                                match content with
-                                | Box.VBox (items, w, h, d) ->
-                                    let padding = rowHeight - contentHeight
-                                    let paddedItems = items @ [VItemGlue (Glue.fixedWidth padding)]
-                                    let paddedContent = Box.VBox (paddedItems, w, rowHeight, d)
-                                    Box.Cell (paddedContent, bg, bt, br, bb, bl, pl, pr)
-                                | _ -> cellBox
-                            else cellBox
-                        | _ -> cellBox)
+                let adjustedCells = tablePolicy.AdjustRowCells cellBoxes
 
                 // Create HBox with all cells
                 let items = adjustedCells |> List.map HItemBox
@@ -1080,6 +1124,12 @@ module Layout =
 
     let layoutDocument (shaper: IShaper) (doc: Document) : VItem list =
         let ctx = LayoutContext.create shaper doc
+        doc.Elements |> List.collect (layoutElement ctx)
+
+    let layoutDocumentWithPolicy (policy: LayoutPolicy) (shaper: IShaper) (doc: Document) : VItem list =
+        let ctx =
+            LayoutContext.create shaper doc
+            |> LayoutContext.withPolicy policy
         doc.Elements |> List.collect (layoutElement ctx)
 
     let layoutDocumentWithHyphenation (shaper: IShaper) (hyphenate: TextToItems.HyphenationFn) (doc: Document) : VItem list =
