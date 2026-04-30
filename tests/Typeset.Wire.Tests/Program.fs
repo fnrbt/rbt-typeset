@@ -51,8 +51,8 @@ let private sampleDoc assets =
         Columns = [ { Width = pt 120.0; Alignment = Left }; { Width = pt 240.0; Alignment = Right } ]
         SpaceBefore = pt 2.0
         SpaceAfter = pt 3.0
-        HeaderRows = [ [ cell; cell ] ]
-        BodyRows = [ [ cell; cell ] ]
+        HeaderRows = [ { Cells = [ cell; cell ]; CanSplit = false } ]
+        BodyRows = [ { Cells = [ cell; cell ]; CanSplit = true } ]
         FooterRows = []
     }
     let drawing = {
@@ -68,7 +68,7 @@ let private sampleDoc assets =
         ]
     }
     {
-        Version = 10
+        Version = 11
         Page = { Defaults.page with MarginTop = pt 36.0 }
         Assets = assets
         Blocks = [ Paragraph paragraph; Table table; ImageBlock ("img-a", pt 64.0, pt 32.0); DrawingBlock drawing ]
@@ -91,11 +91,16 @@ let private stableRoundtrip () =
     let decoded = decode first
     let second = encode decoded
     assertTrue "Roundtrip should be byte-identical" (first = second)
+    match decoded.Blocks with
+    | _ :: Table table :: _ ->
+        assertTrue "Header row split policy should roundtrip" (table.HeaderRows.Head.CanSplit = false)
+        assertTrue "Body row split policy should roundtrip" (table.BodyRows.Head.CanSplit = true)
+    | _ -> failwith "Expected sample table block"
     assertTrue "roundtripStable should report true" (roundtripStable doc)
 
 let private rejectsUnsupportedEncodeVersion () =
     let doc = sampleDoc []
-    assertThrows<ArgumentException> "Unsupported encode version should fail" (fun () -> encode { doc with Version = 11 } |> ignore)
+    assertThrows<ArgumentException> "Unsupported encode version should fail" (fun () -> encode { doc with Version = 12 } |> ignore)
 
 let private rejectsMalformedPayloads () =
     let doc = sampleDoc []
@@ -106,7 +111,7 @@ let private rejectsMalformedPayloads () =
 
     let badVersion = Array.copy bytes
     // Header is a length-prefixed magic byte array: 4-byte length + 8-byte magic + 4-byte version.
-    badVersion.[15] <- 11uy
+    badVersion.[15] <- 12uy
     assertThrows<InvalidDataException> "Unsupported decode version should fail" (fun () -> decode badVersion |> ignore)
 
     let trailing = Array.append bytes [| 0uy |]
@@ -114,7 +119,7 @@ let private rejectsMalformedPayloads () =
 
 let private rendersPdf () =
     let doc = {
-        Version = 10
+        Version = 11
         Page = Defaults.page
         Assets = []
         Blocks = [
@@ -137,7 +142,7 @@ let private rendersPdf () =
 let private rendersInlineImageParagraph () =
     let png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8/5+hnoEIwDiqkL4KAejfB/hZGqLkAAAAAElFTkSuQmCC")
     let doc = {
-        Version = 10
+        Version = 11
         Page = Defaults.page
         Assets = [ { Id = "img-a"; Kind = Png; Data = png } ]
         Blocks = [
@@ -160,7 +165,7 @@ let private rendersInlineImageParagraph () =
 let private rendersServerFontRef () =
     let style = { Defaults.textStyle with FontName = "Calibri-BoldItalic" }
     let doc = {
-        Version = 10
+        Version = 11
         Page = Defaults.page
         Assets = [ FontRefs.assetForFace "Calibri-BoldItalic" |> Option.get ]
         Blocks = [
@@ -195,7 +200,7 @@ let private laysOutColspanFromLogicalColumns () =
                 Element.Table {
                     Columns = columns
                     HeaderRows = []
-                    BodyRows = [[rawCell 2; rawCell 1]]
+                    BodyRows = [Table.row [rawCell 2; rawCell 1]]
                     FooterRows = []
                     SpaceBefore = 0.0<pt>
                     SpaceAfter = 0.0<pt>
@@ -206,7 +211,7 @@ let private laysOutColspanFromLogicalColumns () =
     let row =
         items
         |> List.pick (function
-            | VItemTableRow (Box.HBox (cells, _, _, _), _) -> Some cells
+            | VItemTableRow (Box.HBox (cells, _, _, _), _, _) -> Some cells
             | _ -> None)
     let widths = row |> List.map HItem.width
     assertTrue "A cell after a colspan should start at the next logical column" (widths = [110.0<pt>; 70.0<pt>])
@@ -223,7 +228,7 @@ let private laysOutRowsWithActiveRowspans () =
                 Element.Table {
                     Columns = columns
                     HeaderRows = []
-                    BodyRows = [[{ rawCell with RowSpan = 2 }; rawCell]; [rawCell]]
+                    BodyRows = [Table.keepTogetherRow [{ rawCell with RowSpan = 2 }; rawCell]; Table.row [rawCell]]
                     FooterRows = []
                     SpaceBefore = 0.0<pt>
                     SpaceAfter = 0.0<pt>
@@ -234,9 +239,15 @@ let private laysOutRowsWithActiveRowspans () =
     let rowBoxes =
         items
         |> List.choose (function
-            | VItemTableRow (Box.HBox _ as row, _) -> Some row
+            | VItemTableRow (Box.HBox _ as row, _, _) -> Some row
             | _ -> None)
     let rows = rowBoxes |> List.map (function Box.HBox (cells, _, _, _) -> cells | _ -> [])
+    let rowSplitFlags =
+        items
+        |> List.choose (function
+            | VItemTableRow (_, _, canSplit) -> Some canSplit
+            | _ -> None)
+    assertTrue "Table row split policy should be carried in layout items" (rowSplitFlags = [false; true])
     let secondRowWidths = rows.[1] |> List.map HItem.width
     assertTrue "A row after an active rowspan should skip occupied logical columns" (secondRowWidths = [50.0<pt>; 60.0<pt>])
     let firstRowStartsWithPlaceholder =
@@ -264,7 +275,7 @@ let private supportsTableLayoutPolicyCallbacks () =
                 Element.Table {
                     Columns = columns
                     HeaderRows = []
-                    BodyRows = [[{ rawCell with ColSpan = 2 }; rawCell]]
+                    BodyRows = [Table.row [{ rawCell with ColSpan = 2 }; rawCell]]
                     FooterRows = []
                     SpaceBefore = 0.0<pt>
                     SpaceAfter = 0.0<pt>
@@ -280,7 +291,7 @@ let private supportsTableLayoutPolicyCallbacks () =
     let row =
         items
         |> List.pick (function
-            | VItemTableRow (Box.HBox (cells, _, _, _), _) -> Some cells
+            | VItemTableRow (Box.HBox (cells, _, _, _), _, _) -> Some cells
             | _ -> None)
     let widths = row |> List.map HItem.width
     assertTrue "Custom table policy should resolve generic column widths" (widths = [60.0<pt>; 45.0<pt>])

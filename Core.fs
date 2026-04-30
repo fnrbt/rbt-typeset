@@ -345,7 +345,7 @@ module Render =
             for item in items do
                 match item with
                 | VItemBox child
-                | VItemTableRow (child, _) ->
+                | VItemTableRow (child, _, _) ->
                     currentY <- currentY - Box.height child
                     commands <- commands @ renderBox child x currentY
                     currentY <- currentY - Box.depth child
