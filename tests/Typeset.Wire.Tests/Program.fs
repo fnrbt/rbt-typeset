@@ -231,13 +231,25 @@ let private laysOutRowsWithActiveRowspans () =
             ] }
     let shaper = NativeShaper.fromFonts Map.empty
     let items = Layout.layoutDocument shaper doc
-    let rows =
+    let rowBoxes =
         items
         |> List.choose (function
-            | VItemTableRow (Box.HBox (cells, _, _, _), _) -> Some cells
+            | VItemTableRow (Box.HBox _ as row, _) -> Some row
             | _ -> None)
+    let rows = rowBoxes |> List.map (function Box.HBox (cells, _, _, _) -> cells | _ -> [])
     let secondRowWidths = rows.[1] |> List.map HItem.width
     assertTrue "A row after an active rowspan should skip occupied logical columns" (secondRowWidths = [50.0<pt>; 60.0<pt>])
+    let firstRowStartsWithPlaceholder =
+        match rows.[0].Head with
+        | HItemBox (Box.Kern width) -> width = 50.0<pt>
+        | _ -> false
+    assertTrue "A spanning cell should be deferred until its final covered row" firstRowStartsWithPlaceholder
+    let spanHeight =
+        match rows.[1].Head with
+        | HItemBox box -> Box.height box
+        | _ -> 0.0<pt>
+    let combinedRowHeight = rowBoxes |> List.sumBy Box.height
+    assertTrue "A rendered spanning cell should cover all spanned row heights" (spanHeight = combinedRowHeight)
 
 let private supportsTableLayoutPolicyCallbacks () =
     let columns = [
