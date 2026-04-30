@@ -235,7 +235,7 @@ module Layout =
                     TextToItems.paragraphToHItems ctx.Shaper textStyle.FontName textStyle.FontSize text
 
             let items =
-                if style.FirstLineIndent > 0.0<pt> then TextToItems.withIndent style.FirstLineIndent items
+                if style.FirstLineIndent <> 0.0<pt> then TextToItems.withIndent style.FirstLineIndent items
                 else items
 
             let items =
@@ -283,7 +283,7 @@ module Layout =
             let items = richTextToHItems ctx.Shaper textStyle.FontName textStyle.FontSize ctx.Hyphenate spans
 
             let items =
-                if style.FirstLineIndent > 0.0<pt> then TextToItems.withIndent style.FirstLineIndent items
+                if style.FirstLineIndent <> 0.0<pt> then TextToItems.withIndent style.FirstLineIndent items
                 else items
 
             let items =

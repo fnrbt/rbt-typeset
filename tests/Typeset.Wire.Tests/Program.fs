@@ -32,6 +32,7 @@ let private sampleDoc assets =
         SpaceAfter = pt 8.0
         LeftIndent = pt 12.0
         RightIndent = pt 3.0
+        FirstLineIndent = pt 18.0
         Inlines = [ Text ("Hello wire", textStyle); InlineImage ("img-a", pt 24.0, pt 16.0) ]
     }
     let cell = {
@@ -59,7 +60,7 @@ let private sampleDoc assets =
         ]
     }
     {
-        Version = 6
+        Version = 7
         Page = { Defaults.page with MarginTop = pt 36.0 }
         Assets = assets
         Blocks = [ Paragraph paragraph; Table table; ImageBlock ("img-a", pt 64.0, pt 32.0); DrawingBlock drawing ]
@@ -86,7 +87,7 @@ let private stableRoundtrip () =
 
 let private rejectsUnsupportedEncodeVersion () =
     let doc = sampleDoc []
-    assertThrows<ArgumentException> "Unsupported encode version should fail" (fun () -> encode { doc with Version = 7 } |> ignore)
+    assertThrows<ArgumentException> "Unsupported encode version should fail" (fun () -> encode { doc with Version = 8 } |> ignore)
 
 let private rejectsMalformedPayloads () =
     let doc = sampleDoc []
@@ -97,7 +98,7 @@ let private rejectsMalformedPayloads () =
 
     let badVersion = Array.copy bytes
     // Header is a length-prefixed magic byte array: 4-byte length + 8-byte magic + 4-byte version.
-    badVersion.[15] <- 7uy
+    badVersion.[15] <- 8uy
     assertThrows<InvalidDataException> "Unsupported decode version should fail" (fun () -> decode badVersion |> ignore)
 
     let trailing = Array.append bytes [| 0uy |]
@@ -105,7 +106,7 @@ let private rejectsMalformedPayloads () =
 
 let private rendersPdf () =
     let doc = {
-        Version = 6
+        Version = 7
         Page = Defaults.page
         Assets = []
         Blocks = [
@@ -116,6 +117,7 @@ let private rendersPdf () =
                 SpaceAfter = pt 6.0
                 LeftIndent = pt 0.0
                 RightIndent = pt 0.0
+                FirstLineIndent = pt 0.0
                 Inlines = [ Text ("Rendered from the stable wire model.", Defaults.textStyle) ]
             }
         ]
@@ -126,7 +128,7 @@ let private rendersPdf () =
 let private rendersInlineImageParagraph () =
     let png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8/5+hnoEIwDiqkL4KAejfB/hZGqLkAAAAAElFTkSuQmCC")
     let doc = {
-        Version = 6
+        Version = 7
         Page = Defaults.page
         Assets = [ { Id = "img-a"; Kind = Png; Data = png } ]
         Blocks = [
@@ -137,6 +139,7 @@ let private rendersInlineImageParagraph () =
                 SpaceAfter = pt 6.0
                 LeftIndent = pt 0.0
                 RightIndent = pt 0.0
+                FirstLineIndent = pt 0.0
                 Inlines = [ InlineImage ("img-a", pt 28.0, pt 28.0) ]
             }
         ]
@@ -147,7 +150,7 @@ let private rendersInlineImageParagraph () =
 let private rendersServerFontRef () =
     let style = { Defaults.textStyle with FontName = "Calibri-BoldItalic" }
     let doc = {
-        Version = 6
+        Version = 7
         Page = Defaults.page
         Assets = [ FontRefs.assetForFace "Calibri-BoldItalic" |> Option.get ]
         Blocks = [
@@ -158,6 +161,7 @@ let private rendersServerFontRef () =
                 SpaceAfter = pt 6.0
                 LeftIndent = pt 0.0
                 RightIndent = pt 0.0
+                FirstLineIndent = pt -18.0
                 Inlines = [ Text ("Rendered through a server font reference.", style) ]
             }
         ]

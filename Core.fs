@@ -233,7 +233,7 @@ module Layout =
         let items =
             fragments
             |> inlinesToHItems ctx
-            |> fun items -> if options.FirstLineIndent > 0.0<pt> then TextToItems.withIndent options.FirstLineIndent items else items
+            |> fun items -> if options.FirstLineIndent <> 0.0<pt> then TextToItems.withIndent options.FirstLineIndent items else items
             |> applyAlignment options.Alignment
 
         let breakParams = { ctx.LineBreakParams with LineWidth = effectiveWidth; Alignment = options.Alignment }
