@@ -55,10 +55,8 @@ module Render =
             | Wire.Strikethrough -> TextDecoration.Strikethrough
             | Wire.UnderlineStrikethrough -> TextDecoration.UnderlineStrikethrough
         Baseline =
-            match style.Baseline with
-            | Wire.NormalBaseline -> BaselineShift.Normal
-            | Wire.SuperscriptBaseline -> BaselineShift.Superscript
-            | Wire.SubscriptBaseline -> BaselineShift.Subscript
+            let shift = toPt style.BaselineShift
+            if shift = 0.0<pt> then BaselineShift.Normal else BaselineShift.Shift shift
     }
 
     let private toSpan = function
@@ -112,12 +110,12 @@ module Render =
     }
 
     and private toTable (table: Wire.Table) : TableDef = {
-        Columns = table.Columns |> List.map (fun width -> { Width = Fixed (toPt width); Alignment = RaggedRight })
+        Columns = table.Columns |> List.map (fun column -> { Width = Fixed (toPt column.Width); Alignment = toAlignment column.Alignment })
         HeaderRows = table.HeaderRows |> List.map (List.map toCell)
         BodyRows = table.BodyRows |> List.map (List.map toCell)
         FooterRows = table.FooterRows |> List.map (List.map toCell)
-        SpaceBefore = 0.0<pt>
-        SpaceAfter = 0.0<pt>
+        SpaceBefore = toPt table.SpaceBefore
+        SpaceAfter = toPt table.SpaceAfter
     }
 
     let private toPageTemplate (page: Wire.Page) =

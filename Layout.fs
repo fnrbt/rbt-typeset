@@ -65,8 +65,7 @@ module Layout =
         let baseline =
             match spanStyle.Baseline with
             | BaselineShift.Normal -> InlineBaseline.NormalBaseline
-            | BaselineShift.Superscript -> InlineBaseline.SuperscriptBaseline
-            | BaselineShift.Subscript -> InlineBaseline.SubscriptBaseline
+            | BaselineShift.Shift shift -> InlineBaseline.BaselineShift shift
         {
             Color = spanStyle.Color
             Background = spanStyle.Background
@@ -138,9 +137,7 @@ module Layout =
                 // Adjust font size for super/subscript
                 let baseFontSize = spanStyle.FontSize |> Option.defaultValue fontSize
                 let effectiveFontSize =
-                    match spanStyle.Baseline with
-                    | BaselineShift.Superscript | BaselineShift.Subscript -> baseFontSize * 0.7
-                    | BaselineShift.Normal -> baseFontSize
+                    baseFontSize
 
                 // Check for leading/trailing whitespace
                 let startsWithSpace = s.Length > 0 && System.Char.IsWhiteSpace(s.[0])
@@ -183,7 +180,7 @@ module Layout =
         match span with
         | TextSpan.Span (style, _) ->
             match style.Baseline with
-            | BaselineShift.Superscript | BaselineShift.Subscript -> true
+            | BaselineShift.Shift shift -> shift <> 0.0<pt>
             | BaselineShift.Normal -> false
         | _ -> false
 

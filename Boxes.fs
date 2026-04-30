@@ -29,8 +29,7 @@ type InlineDecoration =
 /// Baseline shift for super/subscript
 type InlineBaseline =
     | NormalBaseline
-    | SuperscriptBaseline
-    | SubscriptBaseline
+    | BaselineShift of float<pt>
 
 /// Inline text styling (color, decoration, etc.)
 type InlineStyle = {

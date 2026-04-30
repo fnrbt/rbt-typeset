@@ -37,11 +37,6 @@ type Decoration =
     | Strikethrough
     | UnderlineStrikethrough
 
-type Baseline =
-    | NormalBaseline
-    | SuperscriptBaseline
-    | SubscriptBaseline
-
 type TextStyle = {
     FontName: string
     FontSize: Length
@@ -50,7 +45,7 @@ type TextStyle = {
     Color: Color
     Background: Color option
     Decoration: Decoration
-    Baseline: Baseline
+    BaselineShift: Length
 }
 
 type Inline =
@@ -99,8 +94,15 @@ type TableCell = {
 
 and TableRow = TableCell list
 
+and TableColumn = {
+    Width: Length
+    Alignment: Alignment
+}
+
 and Table = {
-    Columns: Length list
+    Columns: TableColumn list
+    SpaceBefore: Length
+    SpaceAfter: Length
     HeaderRows: TableRow list
     BodyRows: TableRow list
     FooterRows: TableRow list
@@ -176,7 +178,7 @@ module Defaults =
         Color = Color.rgb 0 0 0
         Background = None
         Decoration = NoDecoration
-        Baseline = NormalBaseline
+        BaselineShift = Length.ofPoints 0.0
     }
 
     let stroke color width = { Color = color; Width = width; Dash = []; DashOffset = 0L<upt> }
@@ -195,7 +197,7 @@ module Defaults =
 
 module Codec =
     let private magic = Encoding.ASCII.GetBytes("TSETWIRE")
-    let private formatVersion = 3
+    let private formatVersion = 4
 
     type private Writer() =
         let stream = new MemoryStream()
@@ -296,8 +298,6 @@ module Codec =
     let private assetKindOfTag = function 1 -> Png | 2 -> Jpeg | 3 -> Font | value -> invalidTag "asset kind" value
     let private decorationTag = function NoDecoration -> 0 | Underline -> 1 | Strikethrough -> 2 | UnderlineStrikethrough -> 3
     let private decorationOfTag = function 0 -> NoDecoration | 1 -> Underline | 2 -> Strikethrough | 3 -> UnderlineStrikethrough | value -> invalidTag "decoration" value
-    let private baselineTag = function NormalBaseline -> 0 | SuperscriptBaseline -> 1 | SubscriptBaseline -> 2
-    let private baselineOfTag = function 0 -> NormalBaseline | 1 -> SuperscriptBaseline | 2 -> SubscriptBaseline | value -> invalidTag "baseline" value
     let private alignmentTag = function Left -> 0 | Center -> 1 | Right -> 2 | Justify -> 3
     let private alignmentOfTag = function 0 -> Left | 1 -> Center | 2 -> Right | 3 -> Justify | value -> invalidTag "alignment" value
     let private fillRuleTag = function NonZero -> 0 | EvenOdd -> 1
@@ -319,14 +319,14 @@ module Codec =
         w.String style.FontName; w.Length style.FontSize; w.Bool style.Bold; w.Bool style.Italic
         writeColor w style.Color
         writeOption w (writeColor w) style.Background
-        w.Byte(decorationTag style.Decoration); w.Byte(baselineTag style.Baseline)
+        w.Byte(decorationTag style.Decoration); w.Length style.BaselineShift
 
     and private readTextStyle (r: Reader) : TextStyle = {
         FontName = r.String(); FontSize = r.Length(); Bold = r.Bool(); Italic = r.Bool()
         Color = readColor r
         Background = readOption r (fun () -> readColor r)
         Decoration = decorationOfTag (r.Byte())
-        Baseline = baselineOfTag (r.Byte())
+        BaselineShift = r.Length()
     }
 
     and private writeInline (w: Writer) (inlineValue: Inline) =
@@ -381,14 +381,25 @@ module Codec =
     and private writeRow (w: Writer) (row: TableRow) = writeList w (writeCell w) row
     and private readRow (r: Reader) : TableRow = readList r (fun () -> readCell r)
 
+    and private writeTableColumn (w: Writer) (column: TableColumn) =
+        w.Length column.Width; w.Byte(alignmentTag column.Alignment)
+
+    and private readTableColumn (r: Reader) : TableColumn = {
+        Width = r.Length()
+        Alignment = alignmentOfTag (r.Byte())
+    }
+
     and private writeTable (w: Writer) (table: Table) =
-        writeList w w.Length table.Columns
+        writeList w (writeTableColumn w) table.Columns
+        w.Length table.SpaceBefore; w.Length table.SpaceAfter
         writeList w (writeRow w) table.HeaderRows
         writeList w (writeRow w) table.BodyRows
         writeList w (writeRow w) table.FooterRows
 
     and private readTable (r: Reader) : Table = {
-        Columns = readList r r.Length
+        Columns = readList r (fun () -> readTableColumn r)
+        SpaceBefore = r.Length()
+        SpaceAfter = r.Length()
         HeaderRows = readList r (fun () -> readRow r)
         BodyRows = readList r (fun () -> readRow r)
         FooterRows = readList r (fun () -> readRow r)
