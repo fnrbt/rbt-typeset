@@ -4,6 +4,7 @@ namespace Typeset.Wire
 open Typeset
 open Typeset.Breaking
 open Typeset.Document
+open Typeset.Boxes
 open Typeset.Pages
 open Typeset.Styles
 
@@ -29,20 +30,22 @@ module Render =
 
     let private toParagraphStyle (para: Wire.Paragraph) =
         Some {
-            DefaultStyles.body with
-                Text = toParagraphTextStyle para.Style
-                Alignment = toAlignment para.Alignment
-                LeftIndent = toPt para.LeftIndent
-                RightIndent = toPt para.RightIndent
-                SpaceBefore = toPt para.SpaceBefore
-                SpaceAfter = toPt para.SpaceAfter
+            Text = toParagraphTextStyle para.Style
+            Alignment = toAlignment para.Alignment
+            FirstLineIndent = 0.0<pt>
+            LeftIndent = toPt para.LeftIndent
+            RightIndent = toPt para.RightIndent
+            SpaceBefore = toPt para.SpaceBefore
+            SpaceAfter = toPt para.SpaceAfter
+            KeepWithNext = false
+            KeepTogether = false
         }
 
     let private toSpanStyle (style: Wire.TextStyle) : SpanStyle = {
         FontName = Some style.FontName
         FontSize = Some (toPt style.FontSize)
-        Bold = style.Bold
-        Italic = style.Italic
+        Bold = false
+        Italic = false
         Color = Some (toColor style.Color)
         Background = style.Background |> Option.map toColor
         Decoration =
@@ -70,7 +73,7 @@ module Render =
         let imageElements =
             para.Inlines
             |> List.choose (function
-                | Wire.InlineImage (assetId, width, _) -> Some (Image (assetId, Fixed (toPt width), None))
+                | Wire.InlineImage (assetId, width, height) -> Some (Raw [Box.image assetId (toPt width) (toPt height)])
                 | Wire.Text _ -> None)
         textElements @ imageElements
 
@@ -80,23 +83,25 @@ module Render =
     }
 
     let private toCellStyle (style: Wire.CellStyle) : TableCellStyle = {
-        DefaultStyles.defaults.TableCell with
-            BackgroundColor = style.Background |> Option.map toColor
-            BorderTop = style.BorderTop |> Option.map toBorder
-            BorderRight = style.BorderRight |> Option.map toBorder
-            BorderBottom = style.BorderBottom |> Option.map toBorder
-            BorderLeft = style.BorderLeft |> Option.map toBorder
-            PaddingTop = toPt style.PaddingTop
-            PaddingRight = toPt style.PaddingRight
-            PaddingBottom = toPt style.PaddingBottom
-            PaddingLeft = toPt style.PaddingLeft
+        Text = toParagraphTextStyle Wire.Defaults.textStyle
+        Alignment = RaggedRight
+        VerticalAlign = Top
+        BackgroundColor = style.Background |> Option.map toColor
+        BorderTop = style.BorderTop |> Option.map toBorder
+        BorderRight = style.BorderRight |> Option.map toBorder
+        BorderBottom = style.BorderBottom |> Option.map toBorder
+        BorderLeft = style.BorderLeft |> Option.map toBorder
+        PaddingTop = toPt style.PaddingTop
+        PaddingRight = toPt style.PaddingRight
+        PaddingBottom = toPt style.PaddingBottom
+        PaddingLeft = toPt style.PaddingLeft
     }
 
     let rec private toElements (block: Wire.Block) : Element list =
         match block with
         | Wire.Paragraph para -> paragraphToElements para
         | Wire.Table table -> [Table (toTable table)]
-        | Wire.ImageBlock (assetId, width, _) -> [Image (assetId, Fixed (toPt width), None)]
+        | Wire.ImageBlock (assetId, width, height) -> [Raw [Box.image assetId (toPt width) (toPt height)]]
         | Wire.DrawingBlock _ -> invalidOp "Typeset wire drawing blocks are not supported by the flow renderer yet"
 
     and private toCell (cell: Wire.TableCell) : Document.TableCell = {
