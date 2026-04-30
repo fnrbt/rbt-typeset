@@ -108,7 +108,7 @@ and VItem =
     | VItemFloat of content: Box * position: FloatPosition
     /// Table row with optional header for repetition across page breaks
     /// headerRows: the table header rows to repeat when table continues on a new page
-    | VItemTableRow of row: Box * headerRows: Box list
+    | VItemTableRow of row: Box * headerRows: Box list * canSplit: bool
     /// Reset page number (takes effect on the next page)
     | VItemResetPageNumber of newNumber: int
     /// Set page number format (takes effect on the next page)
@@ -265,7 +265,7 @@ module VItem =
         | VItemPenalty _ -> 0.0<pt>
         | VItemMarginNote _ -> 0.0<pt>  // Margin notes don't take space in main flow
         | VItemFloat _ -> 0.0<pt>  // Floats don't take space in main flow
-        | VItemTableRow (row, _) -> Box.totalHeight row  // Only the row height, headers tracked separately
+        | VItemTableRow (row, _, _) -> Box.totalHeight row  // Only the row height, headers tracked separately
         | VItemResetPageNumber _ -> 0.0<pt>  // Control items take no space
         | VItemSetPageFormat _ -> 0.0<pt>
 
@@ -275,16 +275,16 @@ module VItem =
         | VItemPenalty _ -> 0.0<pt>
         | VItemMarginNote _ -> 0.0<pt>
         | VItemFloat _ -> 0.0<pt>
-        | VItemTableRow (row, _) -> Box.width row
+        | VItemTableRow (row, _, _) -> Box.width row
         | VItemResetPageNumber _ -> 0.0<pt>
         | VItemSetPageFormat _ -> 0.0<pt>
 
     /// Get the row box from a table row item
     let rowBox = function
-        | VItemTableRow (row, _) -> Some row
+        | VItemTableRow (row, _, _) -> Some row
         | _ -> None
 
     /// Get the header boxes from a table row item
     let headerBoxes = function
-        | VItemTableRow (_, headers) -> headers
+        | VItemTableRow (_, headers, _) -> headers
         | _ -> []

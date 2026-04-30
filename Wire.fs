@@ -109,7 +109,10 @@ type TableCell = {
     Blocks: Block list
 }
 
-and TableRow = TableCell list
+and TableRow = {
+    Cells: TableCell list
+    CanSplit: bool
+}
 
 and TableColumn = {
     Width: Length
@@ -221,7 +224,7 @@ module Defaults =
 
 module Codec =
     let private magic = Encoding.ASCII.GetBytes("TSETWIRE")
-    let private formatVersion = 10
+    let private formatVersion = 11
 
     type private Writer() =
         let stream = new MemoryStream()
@@ -416,8 +419,8 @@ module Codec =
 
     and private readCell (r: Reader) : TableCell = { Style = readCellStyle r; ColSpan = max 1 (r.Int32()); RowSpan = max 1 (r.Int32()); Blocks = readList r (fun () -> readBlock r) }
 
-    and private writeRow (w: Writer) (row: TableRow) = writeList w (writeCell w) row
-    and private readRow (r: Reader) : TableRow = readList r (fun () -> readCell r)
+    and private writeRow (w: Writer) (row: TableRow) = w.Bool row.CanSplit; writeList w (writeCell w) row.Cells
+    and private readRow (r: Reader) : TableRow = { CanSplit = r.Bool(); Cells = readList r (fun () -> readCell r) }
 
     and private writeTableColumn (w: Writer) (column: TableColumn) =
         w.Length column.Width; w.Byte(alignmentTag column.Alignment)

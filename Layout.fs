@@ -579,7 +579,7 @@ module Layout =
                     Box.Cell (paddedContent, bg, bt, br, bb, bl, pl, pr)
                 | _ -> box
 
-            let layoutRows (rows: TableRow list) : Box list =
+            let layoutRows (rows: TableRow list) : (Box * bool) list =
                 let mutable activeColumns = Map.empty<int, int>
                 let mutable plans = []
 
@@ -593,7 +593,7 @@ module Layout =
                         while colIdx < numCols && activeColumns.ContainsKey colIdx do
                             colIdx <- colIdx + 1
 
-                    row
+                    row.Cells
                     |> List.iter (fun cell ->
                         skipOccupiedColumns ()
                         let startCol = colIdx
@@ -687,20 +687,21 @@ module Layout =
                                 adjustedIndex <- adjustedIndex + 1
                                 HItemBox cell
                             | item -> item)
-                    Box.HBox (items, ctx.ContentWidth, rowHeight, 0.0<pt>))
+                    Box.HBox (items, ctx.ContentWidth, rowHeight, 0.0<pt>), rows.[rowIndex].CanSplit)
                 |> Array.toList
 
             // Layout all rows
-            let headerBoxes = tableDef.HeaderRows |> layoutRows
-            let bodyBoxes = tableDef.BodyRows |> layoutRows
-            let footerBoxes = tableDef.FooterRows |> layoutRows
+            let headerRows = tableDef.HeaderRows |> layoutRows
+            let bodyRows = tableDef.BodyRows |> layoutRows
+            let footerRows = tableDef.FooterRows |> layoutRows
+            let headerBoxes = headerRows |> List.map fst
 
             // Convert to VItems
             // Header rows are plain VItemBox (not repeated)
             // Body and footer rows are VItemTableRow (carry header reference for repetition)
             let headerItems = headerBoxes |> List.map VItemBox
-            let bodyItems = bodyBoxes |> List.map (fun rowBox -> VItemTableRow (rowBox, headerBoxes))
-            let footerItems = footerBoxes |> List.map (fun rowBox -> VItemTableRow (rowBox, headerBoxes))
+            let bodyItems = bodyRows |> List.map (fun (rowBox, canSplit) -> VItemTableRow (rowBox, headerBoxes, canSplit))
+            let footerItems = footerRows |> List.map (fun (rowBox, canSplit) -> VItemTableRow (rowBox, headerBoxes, canSplit))
 
             let result = headerItems @ bodyItems @ footerItems
 

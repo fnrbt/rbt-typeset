@@ -222,7 +222,7 @@ module Render =
                     currentY <- currentY - Box.height b
                     ops <- ops @ renderBox ctx b x currentY
                     currentY <- currentY - Box.depth b
-                | VItemTableRow (row, _) ->
+                | VItemTableRow (row, _, _) ->
                     currentY <- currentY - Box.height row
                     ops <- ops @ renderBox ctx row x currentY
                     currentY <- currentY - Box.depth row

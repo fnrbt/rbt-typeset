@@ -120,9 +120,9 @@ module Render =
 
     and private toTable (table: Wire.Table) : TableDef = {
         Columns = table.Columns |> List.map (fun column -> { Width = Fixed (toPt column.Width); Alignment = toAlignment column.Alignment })
-        HeaderRows = table.HeaderRows |> List.map (List.map toCell)
-        BodyRows = table.BodyRows |> List.map (List.map toCell)
-        FooterRows = table.FooterRows |> List.map (List.map toCell)
+        HeaderRows = table.HeaderRows |> List.map (fun row -> { Cells = row.Cells |> List.map toCell; CanSplit = row.CanSplit })
+        BodyRows = table.BodyRows |> List.map (fun row -> { Cells = row.Cells |> List.map toCell; CanSplit = row.CanSplit })
+        FooterRows = table.FooterRows |> List.map (fun row -> { Cells = row.Cells |> List.map toCell; CanSplit = row.CanSplit })
         SpaceBefore = toPt table.SpaceBefore
         SpaceAfter = toPt table.SpaceAfter
     }

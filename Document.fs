@@ -31,7 +31,10 @@ and TableCell = {
 }
 
 /// Table row
-and TableRow = TableCell list
+and TableRow = {
+    Cells: TableCell list
+    CanSplit: bool
+}
 
 /// Table definition
 and TableDef = {
@@ -430,6 +433,8 @@ module Table =
     let textCell text = cell [Paragraph(text, None)]
     let styledCell style content = { Content = content; ColSpan = 1; RowSpan = 1; Style = Some style }
     let spanCell colspan content = { Content = content; ColSpan = colspan; RowSpan = 1; Style = None }
+    let row cells = { Cells = cells; CanSplit = true }
+    let keepTogetherRow cells = { Cells = cells; CanSplit = false }
 
     let create columns headerRows bodyRows =
         Table { Columns = columns
@@ -441,8 +446,8 @@ module Table =
 
     let simple headers rows =
         let cols = headers |> List.map (fun _ -> column (Fixed 100.0<pt>) Breaking.RaggedRight)
-        let headerRow = headers |> List.map textCell
-        let bodyRows = rows |> List.map (List.map textCell)
+        let headerRow = headers |> List.map textCell |> row
+        let bodyRows = rows |> List.map (List.map textCell >> row)
         create cols [headerRow] bodyRows
 
 /// Simple markdown-style parsing for inline text styling

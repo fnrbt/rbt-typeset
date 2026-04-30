@@ -229,7 +229,7 @@ module HtmlBuilder =
     /// Render a table row
     and private renderRow (opts: HtmlOptions) (isHeader: bool) (row: TableRow) (sb: StringBuilder) =
         sb.AppendLine("<tr>") |> ignore
-        for cell in row do
+        for cell in row.Cells do
             renderCell opts isHeader cell sb
         sb.AppendLine("</tr>") |> ignore
 

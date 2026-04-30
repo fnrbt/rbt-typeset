@@ -275,7 +275,7 @@ module PageBreaker =
                             let result = [{ Box = b; X = geometry.MarginLeft; Y = y }]
                             y <- y - Box.depth b
                             result
-                        | VItemTableRow (row, _) ->
+                        | VItemTableRow (row, _, _) ->
                             y <- y - Box.height row
                             let result = [{ Box = row; X = geometry.MarginLeft; Y = y }]
                             y <- y - Box.depth row
@@ -354,7 +354,7 @@ module PageBreaker =
             if forcedBreak then
                 // Check if we're in a table when finishing the page
                 match currentPageItems |> List.tryHead with
-                | Some (VItemTableRow (_, headers)) when not headers.IsEmpty ->
+                | Some (VItemTableRow (_, headers, _)) when not headers.IsEmpty ->
                     pendingTableHeaders <- headers
                 | _ ->
                     pendingTableHeaders <- []
@@ -364,7 +364,7 @@ module PageBreaker =
                 if currentHeight + itemHeight > effectiveTargetHeight () && not currentPageItems.IsEmpty then
                     // Check if we're in a table when finishing the page
                     match currentPageItems |> List.tryHead with
-                    | Some (VItemTableRow (_, headers)) when not headers.IsEmpty ->
+                    | Some (VItemTableRow (_, headers, _)) when not headers.IsEmpty ->
                         pendingTableHeaders <- headers
                     | _ ->
                         pendingTableHeaders <- []
@@ -382,7 +382,7 @@ module PageBreaker =
                     match position with
                     | FloatTop -> currentTopFloats <- content :: currentTopFloats
                     | FloatBottom -> currentBottomFloats <- content :: currentBottomFloats
-                | VItemTableRow (row, headers) ->
+                | VItemTableRow (row, headers, canSplit) ->
                     // If starting a new page with table rows and we have pending headers, insert them
                     if currentPageItems.IsEmpty && not pendingTableHeaders.IsEmpty then
                         // Insert header rows at the start of the new page
