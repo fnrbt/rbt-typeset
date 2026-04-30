@@ -45,6 +45,10 @@ type TextStyle = {
     Color: Color
     Background: Color option
     Decoration: Decoration
+    UnderlineOffset: Length
+    UnderlineThickness: Length
+    StrikethroughOffset: Length
+    StrikethroughThickness: Length
     BaselineShift: Length
 }
 
@@ -76,6 +80,9 @@ type StrokeStyle = {
 }
 
 type CellStyle = {
+    Text: TextStyle
+    Alignment: Alignment
+    VerticalAlignment: VerticalAlignment
     Background: Color option
     BorderTop: StrokeStyle option
     BorderRight: StrokeStyle option
@@ -86,6 +93,11 @@ type CellStyle = {
     PaddingBottom: Length
     PaddingLeft: Length
 }
+
+and VerticalAlignment =
+    | Top
+    | Middle
+    | Bottom
 
 type TableCell = {
     Style: CellStyle
@@ -178,12 +190,19 @@ module Defaults =
         Color = Color.rgb 0 0 0
         Background = None
         Decoration = NoDecoration
+        UnderlineOffset = Length.ofPoints -2.0
+        UnderlineThickness = Length.ofPoints 0.5
+        StrikethroughOffset = Length.ofPoints 3.0
+        StrikethroughThickness = Length.ofPoints 0.5
         BaselineShift = Length.ofPoints 0.0
     }
 
     let stroke color width = { Color = color; Width = width; Dash = []; DashOffset = 0L<upt> }
 
     let cellStyle = {
+        Text = textStyle
+        Alignment = Left
+        VerticalAlignment = Top
         Background = None
         BorderTop = None
         BorderRight = None
@@ -197,7 +216,7 @@ module Defaults =
 
 module Codec =
     let private magic = Encoding.ASCII.GetBytes("TSETWIRE")
-    let private formatVersion = 4
+    let private formatVersion = 5
 
     type private Writer() =
         let stream = new MemoryStream()
@@ -300,6 +319,8 @@ module Codec =
     let private decorationOfTag = function 0 -> NoDecoration | 1 -> Underline | 2 -> Strikethrough | 3 -> UnderlineStrikethrough | value -> invalidTag "decoration" value
     let private alignmentTag = function Left -> 0 | Center -> 1 | Right -> 2 | Justify -> 3
     let private alignmentOfTag = function 0 -> Left | 1 -> Center | 2 -> Right | 3 -> Justify | value -> invalidTag "alignment" value
+    let private verticalAlignmentTag = function Top -> 0 | Middle -> 1 | Bottom -> 2
+    let private verticalAlignmentOfTag = function 0 -> Top | 1 -> Middle | 2 -> Bottom | value -> invalidTag "vertical alignment" value
     let private fillRuleTag = function NonZero -> 0 | EvenOdd -> 1
     let private fillRuleOfTag = function 0 -> NonZero | 1 -> EvenOdd | value -> invalidTag "fill rule" value
 
@@ -319,13 +340,19 @@ module Codec =
         w.String style.FontName; w.Length style.FontSize; w.Bool style.Bold; w.Bool style.Italic
         writeColor w style.Color
         writeOption w (writeColor w) style.Background
-        w.Byte(decorationTag style.Decoration); w.Length style.BaselineShift
+        w.Byte(decorationTag style.Decoration)
+        w.Length style.UnderlineOffset; w.Length style.UnderlineThickness; w.Length style.StrikethroughOffset; w.Length style.StrikethroughThickness
+        w.Length style.BaselineShift
 
     and private readTextStyle (r: Reader) : TextStyle = {
         FontName = r.String(); FontSize = r.Length(); Bold = r.Bool(); Italic = r.Bool()
         Color = readColor r
         Background = readOption r (fun () -> readColor r)
         Decoration = decorationOfTag (r.Byte())
+        UnderlineOffset = r.Length()
+        UnderlineThickness = r.Length()
+        StrikethroughOffset = r.Length()
+        StrikethroughThickness = r.Length()
         BaselineShift = r.Length()
     }
 
@@ -357,6 +384,9 @@ module Codec =
     and private readStroke (r: Reader) : StrokeStyle = { Color = readColor r; Width = r.Length(); Dash = readList r r.Length; DashOffset = r.Length() }
 
     and private writeCellStyle (w: Writer) (style: CellStyle) =
+        writeTextStyle w style.Text
+        w.Byte(alignmentTag style.Alignment)
+        w.Byte(verticalAlignmentTag style.VerticalAlignment)
         writeOption w (writeColor w) style.Background
         writeOption w (writeStroke w) style.BorderTop
         writeOption w (writeStroke w) style.BorderRight
@@ -365,6 +395,9 @@ module Codec =
         w.Length style.PaddingTop; w.Length style.PaddingRight; w.Length style.PaddingBottom; w.Length style.PaddingLeft
 
     and private readCellStyle (r: Reader) : CellStyle = {
+        Text = readTextStyle r
+        Alignment = alignmentOfTag (r.Byte())
+        VerticalAlignment = verticalAlignmentOfTag (r.Byte())
         Background = readOption r (fun () -> readColor r)
         BorderTop = readOption r (fun () -> readStroke r)
         BorderRight = readOption r (fun () -> readStroke r)

@@ -70,6 +70,10 @@ module Layout =
             Color = spanStyle.Color
             Background = spanStyle.Background
             Decoration = decoration
+            UnderlineOffset = spanStyle.UnderlineOffset
+            UnderlineThickness = spanStyle.UnderlineThickness
+            StrikethroughOffset = spanStyle.StrikethroughOffset
+            StrikethroughThickness = spanStyle.StrikethroughThickness
             Baseline = baseline
         }
 
