@@ -69,10 +69,10 @@ let private sampleDoc assets =
         ]
     }
     {
-        Version = 15
+        Version = 16
         Page = { Defaults.page with MarginTop = pt 36.0; HeaderDistance = pt 24.0; FooterDistance = pt 30.0; HeaderBlocks = [Paragraph paragraph]; FooterBlocks = [Paragraph paragraph]; FirstPageHeaderBlocks = [Paragraph paragraph]; FirstPageFooterBlocks = [Paragraph paragraph]; EvenPageHeaderBlocks = [Paragraph paragraph]; EvenPageFooterBlocks = [Paragraph paragraph] }
         Assets = assets
-        Blocks = [ Paragraph paragraph; PageBreak; SetRunningContent (Header, pt 18.0, [Paragraph paragraph]); Table table; ImageBlock ("img-a", pt 64.0, pt 32.0); DrawingBlock drawing ]
+        Blocks = [ Paragraph paragraph; PageBreak; SetRunningContent (Header, pt 18.0, [Paragraph paragraph]); Table table; ImageBlock ("img-a", pt 64.0, pt 32.0); DrawingBlock drawing; PlacedBlock ({ X = pt 40.0; Y = pt 500.0; Width = pt 120.0; Height = pt 48.0 }, [Paragraph paragraph]) ]
     }
 
 let private canonicalAssetOrder () =
@@ -102,6 +102,7 @@ let private stableRoundtrip () =
     assertTrue "Even-page footer blocks should roundtrip" (decoded.Page.EvenPageFooterBlocks.Length = 1)
     assertTrue "Page break blocks should roundtrip" (decoded.Blocks |> List.exists (function PageBreak -> true | _ -> false))
     assertTrue "Running content control blocks should roundtrip" (decoded.Blocks |> List.exists (function SetRunningContent (Header, distance, blocks) -> distance = pt 18.0 && blocks.Length = 1 | _ -> false))
+    assertTrue "Placed blocks should roundtrip" (decoded.Blocks |> List.exists (function PlacedBlock (rect, blocks) -> rect.X = pt 40.0 && rect.Width = pt 120.0 && blocks.Length = 1 | _ -> false))
     match decoded.Blocks with
     | _ :: _ :: _ :: Table table :: _ ->
         assertTrue "Header row split policy should roundtrip" (table.HeaderRows.Head.CanSplit = false)
@@ -111,7 +112,7 @@ let private stableRoundtrip () =
 
 let private rejectsUnsupportedEncodeVersion () =
     let doc = sampleDoc []
-    assertThrows<ArgumentException> "Unsupported encode version should fail" (fun () -> encode { doc with Version = 16 } |> ignore)
+    assertThrows<ArgumentException> "Unsupported encode version should fail" (fun () -> encode { doc with Version = 17 } |> ignore)
 
 let private rejectsMalformedPayloads () =
     let doc = sampleDoc []
@@ -122,7 +123,7 @@ let private rejectsMalformedPayloads () =
 
     let badVersion = Array.copy bytes
     // Header is a length-prefixed magic byte array: 4-byte length + 8-byte magic + 4-byte version.
-    badVersion.[15] <- 16uy
+    badVersion.[15] <- 17uy
     assertThrows<InvalidDataException> "Unsupported decode version should fail" (fun () -> decode badVersion |> ignore)
 
     let trailing = Array.append bytes [| 0uy |]
@@ -141,7 +142,7 @@ let private rendersPdf () =
         Inlines = [ Text ("Running header", Defaults.textStyle) ]
     }
     let doc = {
-        Version = 15
+        Version = 16
         Page = { Defaults.page with HeaderDistance = pt 30.0; HeaderBlocks = [Paragraph header]; FirstPageHeaderBlocks = [Paragraph { header with Inlines = [ Text ("First page header", Defaults.textStyle) ] }]; EvenPageHeaderBlocks = [Paragraph { header with Inlines = [ Text ("Even page header", Defaults.textStyle) ] }] }
         Assets = []
         Blocks = [
@@ -164,7 +165,7 @@ let private rendersPdf () =
 let private rendersInlineImageParagraph () =
     let png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8/5+hnoEIwDiqkL4KAejfB/hZGqLkAAAAAElFTkSuQmCC")
     let doc = {
-        Version = 15
+        Version = 16
         Page = Defaults.page
         Assets = [ { Id = "img-a"; Kind = Png; Data = png } ]
         Blocks = [
@@ -187,7 +188,7 @@ let private rendersInlineImageParagraph () =
 let private rendersServerFontRef () =
     let style = { Defaults.textStyle with FontName = "Calibri-BoldItalic" }
     let doc = {
-        Version = 15
+        Version = 16
         Page = Defaults.page
         Assets = [ FontRefs.assetForFace "Calibri-BoldItalic" |> Option.get ]
         Blocks = [

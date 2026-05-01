@@ -236,6 +236,7 @@ module PageBreaker =
         let mutable currentMarginNotes : MarginNoteAnchor list = []
         let mutable currentTopFloats : Box list = []
         let mutable currentBottomFloats : Box list = []
+        let mutable currentPlaced : PositionedBox list = []
         let mutable currentHeight = 0.0<pt>
         let mutable pageNum = 1
         let mutable currentTemplate = template
@@ -257,7 +258,7 @@ module PageBreaker =
         let finishPage () =
             let hasBoxContent =
                 currentPageItems |> List.exists (function VItemBox _ | VItemTableRow _ -> true | _ -> false)
-            if hasBoxContent || not currentMarginNotes.IsEmpty || not currentTopFloats.IsEmpty || not currentBottomFloats.IsEmpty then
+            if hasBoxContent || not currentMarginNotes.IsEmpty || not currentTopFloats.IsEmpty || not currentBottomFloats.IsEmpty || not currentPlaced.IsEmpty then
                 let contentStartY = geometry.Height - geometry.MarginTop
                 let topFloatHeight = floatHeight currentTopFloats
                 let bottomFloatHeight = floatHeight currentBottomFloats
@@ -297,7 +298,8 @@ module PageBreaker =
                         | VItemFloat _ -> []  // Floats handled separately
                         | VItemResetPageNumber _ -> []  // Control items don't produce boxes
                         | VItemSetPageFormat _ -> []
-                        | VItemSetRunningContent _ -> [])
+                        | VItemSetRunningContent _ -> []
+                        | VItemPlaced _ -> [])
 
                 // Position bottom floats at the very bottom
                 let bottomY = geometry.MarginBottom + bottomFloatHeight
@@ -337,7 +339,7 @@ module PageBreaker =
                 let leftNoteBoxes = positionNotes sortedLeftNotes 6.0<pt>  // 6pt from left edge
                 let rightNoteBoxes = positionNotes sortedRightNotes (geometry.Width - geometry.MarginRight + 6.0<pt>)
 
-                let allContent = topFloatBoxes @ positioned @ bottomFloatBoxes @ leftNoteBoxes @ rightNoteBoxes
+                let allContent = topFloatBoxes @ positioned @ bottomFloatBoxes @ leftNoteBoxes @ rightNoteBoxes @ List.rev currentPlaced
 
                 pages <- { Content = allContent; PageNumber = pageNum; PageFormat = currentPageFormat; Template = currentTemplate } :: pages
                 // Apply pending page number reset, or increment
@@ -351,6 +353,7 @@ module PageBreaker =
                 currentMarginNotes <- []
                 currentTopFloats <- []
                 currentBottomFloats <- []
+                currentPlaced <- []
                 currentHeight <- 0.0<pt>
 
         for item in items do
@@ -438,6 +441,8 @@ module PageBreaker =
                         | RunningFirstPageFooter -> { currentTemplate with FirstPageFooter = running }
                         | RunningEvenPageHeader -> { currentTemplate with EvenPageHeader = running }
                         | RunningEvenPageFooter -> { currentTemplate with EvenPageFooter = running }
+                | VItemPlaced (content, x, y) ->
+                    currentPlaced <- { Box = content; X = x; Y = y } :: currentPlaced
                 | _ ->
                     // Not a table row - clear pending headers
                     if not (List.isEmpty pendingTableHeaders) then

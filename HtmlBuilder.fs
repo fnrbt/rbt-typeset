@@ -465,6 +465,10 @@ module HtmlBuilder =
             // Running content control is PDF-only, not applicable to HTML
             ()
 
+        | PlacedBlock (_, _, _, _, content) ->
+            for e in content do
+                renderElement opts e sb
+
     /// Generate the base CSS style block
     let private generateStyleBlock (opts: HtmlOptions) =
         let sb = StringBuilder()

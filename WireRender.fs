@@ -122,6 +122,7 @@ module Render =
         | Wire.DrawingBlock _ -> invalidOp "Typeset wire drawing blocks are not supported by the flow renderer yet"
         | Wire.PageBreak -> [PageBreak]
         | Wire.SetRunningContent (target, distance, blocks) -> [SetRunningContent (toRunningContentTarget target, toPt distance, blocks |> List.collect toElements)]
+        | Wire.PlacedBlock (rect, blocks) -> [PlacedBlock (toPt rect.X, toPt rect.Y, toPt rect.Width, toPt rect.Height, blocks |> List.collect toElements)]
 
     and private toCell (cell: Wire.TableCell) : Document.TableCell = {
         Content = cell.Blocks |> List.collect toElements
