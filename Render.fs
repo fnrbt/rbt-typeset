@@ -493,8 +493,14 @@ module PdfBuilder =
 
         for KeyValue(name, imgInfo) in images do
             match imgInfo.Format with
-            | Jpeg -> addJpeg builder name imgInfo.Data |> ignore
-            | Png -> addPng builder name imgInfo.Data |> ignore
+            | Jpeg ->
+                match addJpeg builder name imgInfo.Data with
+                | Ok _ -> ()
+                | Error error -> invalidOp (sprintf "Invalid JPEG image '%s': %s" name error)
+            | Png ->
+                match addPng builder name imgInfo.Data with
+                | Ok _ -> ()
+                | Error error -> invalidOp (sprintf "Invalid PNG image '%s': %s" name error)
 
         let imageNames = images |> Map.keys |> List.ofSeq
         for (geom, ops) in remappedPages do
