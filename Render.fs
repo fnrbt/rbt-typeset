@@ -233,6 +233,7 @@ module Render =
                 | VItemFloat _ -> ()  // Floats are positioned separately by page breaker
                 | VItemResetPageNumber _ -> ()  // Page control items don't render
                 | VItemSetPageFormat _ -> ()
+                | VItemSetRunningContent _ -> ()
             ops
 
         | Box.Kern _ ->
@@ -345,22 +346,24 @@ module Render =
         let headerOps =
             let header =
                 if page.PageNumber = 1 then template.FirstPageHeader |> Option.orElse template.Header
+                elif page.PageNumber % 2 = 0 then template.EvenPageHeader |> Option.orElse template.Header
                 else template.Header
             match header with
             | Some h ->
                 let headerBox = h.Build page.PageNumber totalPages
-                let headerY = geom.Height - geom.MarginTop + 12.0<pt>
+                let headerY = geom.Height - h.Distance - h.Height
                 renderBox ctx headerBox geom.MarginLeft headerY
             | None -> []
 
         let footerOps =
             let footer =
                 if page.PageNumber = 1 then template.FirstPageFooter |> Option.orElse template.Footer
+                elif page.PageNumber % 2 = 0 then template.EvenPageFooter |> Option.orElse template.Footer
                 else template.Footer
             match footer with
             | Some f ->
                 let footerBox = f.Build page.PageNumber totalPages
-                let footerY = geom.MarginBottom - 12.0<pt>
+                let footerY = f.Distance
                 renderBox ctx footerBox geom.MarginLeft footerY
             | None -> []
 

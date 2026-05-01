@@ -354,7 +354,8 @@ module Render =
                 | VItemMarginNote _
                 | VItemFloat _
                 | VItemResetPageNumber _
-                | VItemSetPageFormat _ -> ()
+                | VItemSetPageFormat _
+                | VItemSetRunningContent _ -> ()
             commands
 
         | Box.Kern _ -> []

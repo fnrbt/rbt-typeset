@@ -461,6 +461,10 @@ module HtmlBuilder =
             // Page format control is PDF-only, not applicable to HTML
             ()
 
+        | SetRunningContent _ ->
+            // Running content control is PDF-only, not applicable to HTML
+            ()
+
     /// Generate the base CSS style block
     let private generateStyleBlock (opts: HtmlOptions) =
         let sb = StringBuilder()

@@ -98,6 +98,14 @@ and PageNumberFormat =
     | Alpha       // a, b, c
     | AlphaUpper  // A, B, C
 
+and RunningContentTarget =
+    | RunningHeader
+    | RunningFooter
+    | RunningFirstPageHeader
+    | RunningFirstPageFooter
+    | RunningEvenPageHeader
+    | RunningEvenPageFooter
+
 and VItem =
     | VItemBox of Box
     | VItemGlue of Glue
@@ -113,6 +121,8 @@ and VItem =
     | VItemResetPageNumber of newNumber: int
     /// Set page number format (takes effect on the next page)
     | VItemSetPageFormat of format: PageNumberFormat
+    /// Set or clear running page content from this point in the flow
+    | VItemSetRunningContent of target: RunningContentTarget * content: Box option * distance: float<pt>
 
 /// Positioned box
 type PositionedBox = {
@@ -268,6 +278,7 @@ module VItem =
         | VItemTableRow (row, _, _) -> Box.totalHeight row  // Only the row height, headers tracked separately
         | VItemResetPageNumber _ -> 0.0<pt>  // Control items take no space
         | VItemSetPageFormat _ -> 0.0<pt>
+        | VItemSetRunningContent _ -> 0.0<pt>
 
     let width = function
         | VItemBox b -> Box.width b
@@ -278,6 +289,7 @@ module VItem =
         | VItemTableRow (row, _, _) -> Box.width row
         | VItemResetPageNumber _ -> 0.0<pt>
         | VItemSetPageFormat _ -> 0.0<pt>
+        | VItemSetRunningContent _ -> 0.0<pt>
 
     /// Get the row box from a table row item
     let rowBox = function

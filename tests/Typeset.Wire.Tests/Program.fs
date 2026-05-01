@@ -69,10 +69,10 @@ let private sampleDoc assets =
         ]
     }
     {
-        Version = 11
-        Page = { Defaults.page with MarginTop = pt 36.0 }
+        Version = 15
+        Page = { Defaults.page with MarginTop = pt 36.0; HeaderDistance = pt 24.0; FooterDistance = pt 30.0; HeaderBlocks = [Paragraph paragraph]; FooterBlocks = [Paragraph paragraph]; FirstPageHeaderBlocks = [Paragraph paragraph]; FirstPageFooterBlocks = [Paragraph paragraph]; EvenPageHeaderBlocks = [Paragraph paragraph]; EvenPageFooterBlocks = [Paragraph paragraph] }
         Assets = assets
-        Blocks = [ Paragraph paragraph; Table table; ImageBlock ("img-a", pt 64.0, pt 32.0); DrawingBlock drawing ]
+        Blocks = [ Paragraph paragraph; PageBreak; SetRunningContent (Header, pt 18.0, [Paragraph paragraph]); Table table; ImageBlock ("img-a", pt 64.0, pt 32.0); DrawingBlock drawing ]
     }
 
 let private canonicalAssetOrder () =
@@ -92,8 +92,18 @@ let private stableRoundtrip () =
     let decoded = decode first
     let second = encode decoded
     assertTrue "Roundtrip should be byte-identical" (first = second)
+    assertTrue "Header distance should roundtrip" (decoded.Page.HeaderDistance = pt 24.0)
+    assertTrue "Footer distance should roundtrip" (decoded.Page.FooterDistance = pt 30.0)
+    assertTrue "Header blocks should roundtrip" (decoded.Page.HeaderBlocks.Length = 1)
+    assertTrue "Footer blocks should roundtrip" (decoded.Page.FooterBlocks.Length = 1)
+    assertTrue "First-page header blocks should roundtrip" (decoded.Page.FirstPageHeaderBlocks.Length = 1)
+    assertTrue "First-page footer blocks should roundtrip" (decoded.Page.FirstPageFooterBlocks.Length = 1)
+    assertTrue "Even-page header blocks should roundtrip" (decoded.Page.EvenPageHeaderBlocks.Length = 1)
+    assertTrue "Even-page footer blocks should roundtrip" (decoded.Page.EvenPageFooterBlocks.Length = 1)
+    assertTrue "Page break blocks should roundtrip" (decoded.Blocks |> List.exists (function PageBreak -> true | _ -> false))
+    assertTrue "Running content control blocks should roundtrip" (decoded.Blocks |> List.exists (function SetRunningContent (Header, distance, blocks) -> distance = pt 18.0 && blocks.Length = 1 | _ -> false))
     match decoded.Blocks with
-    | _ :: Table table :: _ ->
+    | _ :: _ :: _ :: Table table :: _ ->
         assertTrue "Header row split policy should roundtrip" (table.HeaderRows.Head.CanSplit = false)
         assertTrue "Body row split policy should roundtrip" (table.BodyRows.Head.CanSplit = true)
     | _ -> failwith "Expected sample table block"
@@ -101,7 +111,7 @@ let private stableRoundtrip () =
 
 let private rejectsUnsupportedEncodeVersion () =
     let doc = sampleDoc []
-    assertThrows<ArgumentException> "Unsupported encode version should fail" (fun () -> encode { doc with Version = 12 } |> ignore)
+    assertThrows<ArgumentException> "Unsupported encode version should fail" (fun () -> encode { doc with Version = 16 } |> ignore)
 
 let private rejectsMalformedPayloads () =
     let doc = sampleDoc []
@@ -112,16 +122,27 @@ let private rejectsMalformedPayloads () =
 
     let badVersion = Array.copy bytes
     // Header is a length-prefixed magic byte array: 4-byte length + 8-byte magic + 4-byte version.
-    badVersion.[15] <- 12uy
+    badVersion.[15] <- 16uy
     assertThrows<InvalidDataException> "Unsupported decode version should fail" (fun () -> decode badVersion |> ignore)
 
     let trailing = Array.append bytes [| 0uy |]
     assertThrows<InvalidDataException> "Trailing bytes should fail" (fun () -> decode trailing |> ignore)
 
 let private rendersPdf () =
+    let header = {
+        Style = Defaults.textStyle
+        Alignment = Center
+        SpaceBefore = pt 0.0
+        SpaceAfter = pt 0.0
+        Background = None
+        LeftIndent = pt 0.0
+        RightIndent = pt 0.0
+        FirstLineIndent = pt 0.0
+        Inlines = [ Text ("Running header", Defaults.textStyle) ]
+    }
     let doc = {
-        Version = 11
-        Page = Defaults.page
+        Version = 15
+        Page = { Defaults.page with HeaderDistance = pt 30.0; HeaderBlocks = [Paragraph header]; FirstPageHeaderBlocks = [Paragraph { header with Inlines = [ Text ("First page header", Defaults.textStyle) ] }]; EvenPageHeaderBlocks = [Paragraph { header with Inlines = [ Text ("Even page header", Defaults.textStyle) ] }] }
         Assets = []
         Blocks = [
             Paragraph {
@@ -143,7 +164,7 @@ let private rendersPdf () =
 let private rendersInlineImageParagraph () =
     let png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8/5+hnoEIwDiqkL4KAejfB/hZGqLkAAAAAElFTkSuQmCC")
     let doc = {
-        Version = 11
+        Version = 15
         Page = Defaults.page
         Assets = [ { Id = "img-a"; Kind = Png; Data = png } ]
         Blocks = [
@@ -166,7 +187,7 @@ let private rendersInlineImageParagraph () =
 let private rendersServerFontRef () =
     let style = { Defaults.textStyle with FontName = "Calibri-BoldItalic" }
     let doc = {
-        Version = 11
+        Version = 15
         Page = Defaults.page
         Assets = [ FontRefs.assetForFace "Calibri-BoldItalic" |> Option.get ]
         Blocks = [

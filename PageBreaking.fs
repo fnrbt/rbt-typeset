@@ -45,6 +45,7 @@ module PageSize =
 /// Running content
 type RunningContent = {
     Height: float<pt>
+    Distance: float<pt>
     Build: int -> int -> Box
 }
 
@@ -77,6 +78,8 @@ type PageTemplate = {
     Footer: RunningContent option
     FirstPageHeader: RunningContent option
     FirstPageFooter: RunningContent option
+    EvenPageHeader: RunningContent option
+    EvenPageFooter: RunningContent option
     /// Overlays on all pages
     Overlays: PageOverlay list
     /// Overlays only on first page
@@ -90,6 +93,8 @@ module PageTemplate =
         Footer = None
         FirstPageHeader = None
         FirstPageFooter = None
+        EvenPageHeader = None
+        EvenPageFooter = None
         Overlays = []
         FirstPageOverlays = []
     }
@@ -121,6 +126,7 @@ module RunningContent =
         let height = fontSize * 1.5
         {
             Height = height
+            Distance = 36.0<pt>
             Build = fun pageNum totalPages ->
                 let text = getText pageNum totalPages
                 let run = shaper.Shape text fontName fontSize
@@ -150,6 +156,7 @@ module RunningContent =
         let height = fontSize * 1.5
         {
             Height = height
+            Distance = 36.0<pt>
             Build = fun pageNum totalPages ->
                 let text = getText pageNum totalPages
                 let run = shaper.Shape text fontName fontSize
@@ -162,6 +169,7 @@ module RunningContent =
         let height = fontSize * 1.5
         {
             Height = height
+            Distance = 36.0<pt>
             Build = fun pageNum totalPages ->
                 let text = getText pageNum totalPages
                 let run = shaper.Shape text fontName fontSize
@@ -230,6 +238,7 @@ module PageBreaker =
         let mutable currentBottomFloats : Box list = []
         let mutable currentHeight = 0.0<pt>
         let mutable pageNum = 1
+        let mutable currentTemplate = template
         // Track table headers for repetition across page breaks
         let mutable pendingTableHeaders : Box list = []
         let mutable lastItemWasTableRow = false
@@ -287,7 +296,8 @@ module PageBreaker =
                         | VItemMarginNote _ -> []  // Margin notes handled separately
                         | VItemFloat _ -> []  // Floats handled separately
                         | VItemResetPageNumber _ -> []  // Control items don't produce boxes
-                        | VItemSetPageFormat _ -> [])
+                        | VItemSetPageFormat _ -> []
+                        | VItemSetRunningContent _ -> [])
 
                 // Position bottom floats at the very bottom
                 let bottomY = geometry.MarginBottom + bottomFloatHeight
@@ -329,7 +339,7 @@ module PageBreaker =
 
                 let allContent = topFloatBoxes @ positioned @ bottomFloatBoxes @ leftNoteBoxes @ rightNoteBoxes
 
-                pages <- { Content = allContent; PageNumber = pageNum; PageFormat = currentPageFormat; Template = template } :: pages
+                pages <- { Content = allContent; PageNumber = pageNum; PageFormat = currentPageFormat; Template = currentTemplate } :: pages
                 // Apply pending page number reset, or increment
                 match pendingPageNumReset with
                 | Some newNum ->
@@ -412,6 +422,22 @@ module PageBreaker =
                 | VItemSetPageFormat format ->
                     // Set page format (takes effect immediately for future pages)
                     currentPageFormat <- format
+                | VItemSetRunningContent (target, content, distance) ->
+                    let running =
+                        content
+                        |> Option.map (fun box -> {
+                            Height = Box.totalHeight box
+                            Distance = distance
+                            Build = fun _ _ -> box
+                        })
+                    currentTemplate <-
+                        match target with
+                        | RunningHeader -> { currentTemplate with Header = running }
+                        | RunningFooter -> { currentTemplate with Footer = running }
+                        | RunningFirstPageHeader -> { currentTemplate with FirstPageHeader = running }
+                        | RunningFirstPageFooter -> { currentTemplate with FirstPageFooter = running }
+                        | RunningEvenPageHeader -> { currentTemplate with EvenPageHeader = running }
+                        | RunningEvenPageFooter -> { currentTemplate with EvenPageFooter = running }
                 | _ ->
                     // Not a table row - clear pending headers
                     if not (List.isEmpty pendingTableHeaders) then

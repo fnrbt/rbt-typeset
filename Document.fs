@@ -213,6 +213,8 @@ and Element =
     | ResetPageNumber of newNumber: int
     /// Set page number format (takes effect on the next page)
     | SetPageFormat of format: Boxes.PageNumberFormat
+    /// Set running page content from this point in the flow
+    | SetRunningContent of target: Boxes.RunningContentTarget * distance: float<pt> * content: Element list
 
 /// Which margin for margin notes
 and MarginSide =
