@@ -848,6 +848,13 @@ module Layout =
                 let contentBox = Box.VBox (contentItems, ctx.ContentWidth, contentHeight, 0.0<pt>)
                 [VItemSetRunningContent (target, Some contentBox, distance)]
 
+        | PlacedBlock (x, y, width, height, content) ->
+            let placedCtx = LayoutContext.withWidth width ctx
+            let contentItems = content |> List.collect (layoutElement placedCtx)
+            let contentHeight = contentItems |> List.sumBy VItem.height
+            let contentBox = Box.VBox (contentItems, width, min height contentHeight, 0.0<pt>)
+            [VItemPlaced (contentBox, x, y)]
+
     /// Layout text that wraps around a box
     and layoutWrap (ctx: LayoutContext) (boxElement: Element) (side: WrapSide) (content: Element list) : VItem list =
         // Layout the wrapped box first to get its size

@@ -156,6 +156,7 @@ and Block =
     | DrawingBlock of DrawingBlock
     | PageBreak
     | SetRunningContent of target: RunningContentTarget * distance: Length * blocks: Block list
+    | PlacedBlock of rect: Rect * blocks: Block list
 
 and RunningContentTarget =
     | Header
@@ -250,7 +251,7 @@ module Defaults =
 
 module Codec =
     let private magic = Encoding.ASCII.GetBytes("TSETWIRE")
-    let private formatVersion = 15
+    let private formatVersion = 16
 
     type private Writer() =
         let stream = new MemoryStream()
@@ -545,6 +546,7 @@ module Codec =
         | DrawingBlock block -> w.Byte 4; writeDrawingBlock w block
         | PageBreak -> w.Byte 5
         | SetRunningContent (target, distance, blocks) -> w.Byte 6; w.Byte(runningContentTargetTag target); w.Length distance; writeList w (writeBlock w) blocks
+        | PlacedBlock (rect, blocks) -> w.Byte 7; writeRect w rect; writeList w (writeBlock w) blocks
 
     and private readBlock (r: Reader) : Block =
         match r.Byte() with
@@ -554,6 +556,7 @@ module Codec =
         | 4 -> DrawingBlock (readDrawingBlock r)
         | 5 -> PageBreak
         | 6 -> SetRunningContent (runningContentTargetOfTag (r.Byte()), r.Length(), readList r (fun () -> readBlock r))
+        | 7 -> PlacedBlock (readRect r, readList r (fun () -> readBlock r))
         | value -> invalidTag "block" value
 
     let encode (doc: Document) : byte[] =

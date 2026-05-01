@@ -215,6 +215,8 @@ and Element =
     | SetPageFormat of format: Boxes.PageNumberFormat
     /// Set running page content from this point in the flow
     | SetRunningContent of target: Boxes.RunningContentTarget * distance: float<pt> * content: Element list
+    /// Place nested content at an absolute page coordinate without consuming flow height.
+    | PlacedBlock of x: float<pt> * y: float<pt> * width: float<pt> * height: float<pt> * content: Element list
 
 /// Which margin for margin notes
 and MarginSide =

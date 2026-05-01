@@ -234,6 +234,7 @@ module Render =
                 | VItemResetPageNumber _ -> ()  // Page control items don't render
                 | VItemSetPageFormat _ -> ()
                 | VItemSetRunningContent _ -> ()
+                | VItemPlaced _ -> ()
             ops
 
         | Box.Kern _ ->

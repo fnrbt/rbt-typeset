@@ -123,6 +123,8 @@ and VItem =
     | VItemSetPageFormat of format: PageNumberFormat
     /// Set or clear running page content from this point in the flow
     | VItemSetRunningContent of target: RunningContentTarget * content: Box option * distance: float<pt>
+    /// Page-positioned content that does not consume flow height.
+    | VItemPlaced of content: Box * x: float<pt> * y: float<pt>
 
 /// Positioned box
 type PositionedBox = {
@@ -279,6 +281,7 @@ module VItem =
         | VItemResetPageNumber _ -> 0.0<pt>  // Control items take no space
         | VItemSetPageFormat _ -> 0.0<pt>
         | VItemSetRunningContent _ -> 0.0<pt>
+        | VItemPlaced _ -> 0.0<pt>
 
     let width = function
         | VItemBox b -> Box.width b
@@ -290,6 +293,7 @@ module VItem =
         | VItemResetPageNumber _ -> 0.0<pt>
         | VItemSetPageFormat _ -> 0.0<pt>
         | VItemSetRunningContent _ -> 0.0<pt>
+        | VItemPlaced _ -> 0.0<pt>
 
     /// Get the row box from a table row item
     let rowBox = function
