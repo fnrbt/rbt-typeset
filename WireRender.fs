@@ -5,7 +5,9 @@ open Typeset
 open Typeset.Breaking
 open Typeset.Document
 open Typeset.Boxes
+open Typeset.Layout
 open Typeset.Pages
+open Typeset.Shaping
 open Typeset.Styles
 
 module Render =
@@ -19,6 +21,14 @@ module Render =
         | Wire.Center -> Centered
         | Wire.Right -> RaggedLeft
         | Wire.Justify -> Justified
+
+    let private toRunningContentTarget = function
+        | Wire.Header -> RunningHeader
+        | Wire.Footer -> RunningFooter
+        | Wire.FirstPageHeader -> RunningFirstPageHeader
+        | Wire.FirstPageFooter -> RunningFirstPageFooter
+        | Wire.EvenPageHeader -> RunningEvenPageHeader
+        | Wire.EvenPageFooter -> RunningEvenPageFooter
 
     let private toParagraphTextStyle (style: Wire.TextStyle) : Styles.TextStyle = {
         FontName = style.FontName
@@ -110,6 +120,8 @@ module Render =
         | Wire.Table table -> [Table (toTable table)]
         | Wire.ImageBlock (assetId, width, height) -> [Raw [Box.image assetId (toPt width) (toPt height)]]
         | Wire.DrawingBlock _ -> invalidOp "Typeset wire drawing blocks are not supported by the flow renderer yet"
+        | Wire.PageBreak -> [PageBreak]
+        | Wire.SetRunningContent (target, distance, blocks) -> [SetRunningContent (toRunningContentTarget target, toPt distance, blocks |> List.collect toElements)]
 
     and private toCell (cell: Wire.TableCell) : Document.TableCell = {
         Content = cell.Blocks |> List.collect toElements
@@ -127,16 +139,54 @@ module Render =
         SpaceAfter = toPt table.SpaceAfter
     }
 
-    let private toPageTemplate (page: Wire.Page) =
-        { PageTemplate.defaults with
-            Geometry = {
-                Width = toPt page.Width
-                Height = toPt page.Height
-                MarginTop = toPt page.MarginTop
-                MarginRight = toPt page.MarginRight
-                MarginBottom = toPt page.MarginBottom
-                MarginLeft = toPt page.MarginLeft
+    let private loadFsPdfFonts (config: Typeset.Typeset.Config) : Map<string, FsPdf.Font.TrueTypeFont> =
+        config.Fonts
+        |> Map.map (fun _ source ->
+            match source with
+            | Typeset.Typeset.FontPath path -> FsPdf.Font.loadTrueType path
+            | Typeset.Typeset.FontBytes bytes -> FsPdf.Font.parseTrueType bytes)
+
+    let private loadNativeFonts (config: Typeset.Typeset.Config) : Map<string, global.Shaper.Shaper.ParsedFont> =
+        config.Fonts
+        |> Map.map (fun _ source ->
+            match source with
+            | Typeset.Typeset.FontPath path -> System.IO.File.ReadAllBytes path |> global.Shaper.Shaper.parseFont
+            | Typeset.Typeset.FontBytes bytes -> global.Shaper.Shaper.parseFont bytes)
+
+    let private runningBox (ctx: LayoutContext) blocks =
+        let items = blocks |> List.collect (toElements >> List.collect (Layout.layoutElement ctx))
+        let height = items |> List.sumBy VItem.height
+        Box.VBox (items, ctx.ContentWidth, height, 0.0<pt>)
+
+    let private toRunningContent (ctx: LayoutContext) distance blocks =
+        if List.isEmpty blocks then
+            None
+        else
+            let box = runningBox ctx blocks
+            Some {
+                Height = Box.totalHeight box
+                Distance = toPt distance
+                Build = fun _ _ -> box
             }
+
+    let private toPageGeometry (page: Wire.Page) = {
+        Width = toPt page.Width
+        Height = toPt page.Height
+        MarginTop = toPt page.MarginTop
+        MarginRight = toPt page.MarginRight
+        MarginBottom = toPt page.MarginBottom
+        MarginLeft = toPt page.MarginLeft
+    }
+
+    let private toPageTemplate (ctx: LayoutContext) (page: Wire.Page) =
+        { PageTemplate.defaults with
+            Geometry = toPageGeometry page
+            Header = toRunningContent ctx page.HeaderDistance page.HeaderBlocks
+            Footer = toRunningContent ctx page.FooterDistance page.FooterBlocks
+            FirstPageHeader = toRunningContent ctx page.HeaderDistance page.FirstPageHeaderBlocks
+            FirstPageFooter = toRunningContent ctx page.FooterDistance page.FirstPageFooterBlocks
+            EvenPageHeader = toRunningContent ctx page.HeaderDistance page.EvenPageHeaderBlocks
+            EvenPageFooter = toRunningContent ctx page.FooterDistance page.EvenPageFooterBlocks
         }
 
     let private addAsset (config: Typeset.Typeset.Config) (asset: Wire.Asset) =
@@ -149,18 +199,37 @@ module Render =
             | Some image -> { config with Images = config.Images.Add(asset.Id, image) }
             | None -> invalidOp (sprintf "Invalid image asset '%s'" asset.Id)
 
-    let toTypesetDocument (doc: Wire.Document) : Document.Document = {
+    let toTypesetDocumentWithConfig (config: Typeset.Typeset.Config) (doc: Wire.Document) : Document.Document =
+        let nativeFonts = loadNativeFonts config
+        let shaper = NativeShaper.fromFonts nativeFonts
+        let contentDoc = {
+            Document.empty with
+                PageTemplate = { PageTemplate.defaults with Geometry = toPageGeometry doc.Page }
+                Elements = doc.Blocks |> List.collect toElements
+        }
+        let ctx =
+            LayoutContext.create shaper contentDoc
+            |> LayoutContext.withImages config.Images
+        {
         Document.empty with
-            PageTemplate = toPageTemplate doc.Page
+            PageTemplate = toPageTemplate ctx doc.Page
             Elements = doc.Blocks |> List.collect toElements
-    }
+        }
+
+    let toTypesetDocument (doc: Wire.Document) : Document.Document =
+        toTypesetDocumentWithConfig Typeset.Typeset.defaultConfig doc
 
     let toConfig (baseConfig: Typeset.Typeset.Config) (doc: Wire.Document) : Typeset.Typeset.Config =
         (baseConfig, doc.Assets)
         ||> List.fold addAsset
 
     let toPdfBytes (config: Typeset.Typeset.Config) (doc: Wire.Document) : byte[] =
-        Typeset.Typeset.render (toConfig config doc) (toTypesetDocument doc)
+        let config = toConfig config doc
+        let nativeFonts = loadNativeFonts config
+        let shaper = NativeShaper.fromFonts nativeFonts
+        let fonts = loadFsPdfFonts config
+        let typesetDoc = toTypesetDocumentWithConfig config doc
+        Typeset.Render.PdfBuilder.buildFromDocumentWithOptionsAndImages shaper None Breaking.BuildLines.HangingPunctuationConfig.disabled typesetDoc fonts config.Images
 
     let decodeToPdfBytes config bytes =
         Codec.decode bytes |> toPdfBytes config

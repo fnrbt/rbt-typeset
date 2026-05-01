@@ -11,15 +11,6 @@ type Length = int64<upt>
 
 type Color = { R: byte; G: byte; B: byte; A: byte }
 
-type Page = {
-    Width: Length
-    Height: Length
-    MarginTop: Length
-    MarginRight: Length
-    MarginBottom: Length
-    MarginLeft: Length
-}
-
 type AssetKind =
     | Png
     | Jpeg
@@ -163,6 +154,33 @@ and Block =
     | Table of Table
     | ImageBlock of assetId: string * width: Length * height: Length
     | DrawingBlock of DrawingBlock
+    | PageBreak
+    | SetRunningContent of target: RunningContentTarget * distance: Length * blocks: Block list
+
+and RunningContentTarget =
+    | Header
+    | Footer
+    | FirstPageHeader
+    | FirstPageFooter
+    | EvenPageHeader
+    | EvenPageFooter
+
+type Page = {
+    Width: Length
+    Height: Length
+    MarginTop: Length
+    MarginRight: Length
+    MarginBottom: Length
+    MarginLeft: Length
+    HeaderDistance: Length
+    FooterDistance: Length
+    HeaderBlocks: Block list
+    FooterBlocks: Block list
+    FirstPageHeaderBlocks: Block list
+    FirstPageFooterBlocks: Block list
+    EvenPageHeaderBlocks: Block list
+    EvenPageFooterBlocks: Block list
+}
 
 type Document = {
     Version: int
@@ -188,6 +206,14 @@ module Defaults =
         MarginRight = Length.ofPoints 72.0
         MarginBottom = Length.ofPoints 72.0
         MarginLeft = Length.ofPoints 72.0
+        HeaderDistance = Length.ofPoints 36.0
+        FooterDistance = Length.ofPoints 36.0
+        HeaderBlocks = []
+        FooterBlocks = []
+        FirstPageHeaderBlocks = []
+        FirstPageFooterBlocks = []
+        EvenPageHeaderBlocks = []
+        EvenPageFooterBlocks = []
     }
 
     let textStyle = {
@@ -224,7 +250,7 @@ module Defaults =
 
 module Codec =
     let private magic = Encoding.ASCII.GetBytes("TSETWIRE")
-    let private formatVersion = 11
+    let private formatVersion = 15
 
     type private Writer() =
         let stream = new MemoryStream()
@@ -331,20 +357,37 @@ module Codec =
     let private verticalAlignmentOfTag = function 0 -> Top | 1 -> Middle | 2 -> Bottom | value -> invalidTag "vertical alignment" value
     let private fillRuleTag = function NonZero -> 0 | EvenOdd -> 1
     let private fillRuleOfTag = function 0 -> NonZero | 1 -> EvenOdd | value -> invalidTag "fill rule" value
-
-    let private writePage (w: Writer) (page: Page) =
-        w.Length page.Width; w.Length page.Height; w.Length page.MarginTop; w.Length page.MarginRight; w.Length page.MarginBottom; w.Length page.MarginLeft
-
-    let private readPage (r: Reader) : Page = {
-        Width = r.Length(); Height = r.Length(); MarginTop = r.Length(); MarginRight = r.Length(); MarginBottom = r.Length(); MarginLeft = r.Length()
-    }
+    let private runningContentTargetTag = function Header -> 1 | Footer -> 2 | FirstPageHeader -> 3 | FirstPageFooter -> 4 | EvenPageHeader -> 5 | EvenPageFooter -> 6
+    let private runningContentTargetOfTag = function 1 -> Header | 2 -> Footer | 3 -> FirstPageHeader | 4 -> FirstPageFooter | 5 -> EvenPageHeader | 6 -> EvenPageFooter | value -> invalidTag "running content target" value
 
     let private writeAsset (w: Writer) (asset: Asset) =
         w.String asset.Id; w.Byte(assetKindTag asset.Kind); w.Bytes asset.Data
 
     let private readAsset (r: Reader) : Asset = { Id = r.String(); Kind = assetKindOfTag (r.Byte()); Data = r.Bytes() }
 
-    let rec private writeTextStyle (w: Writer) (style: TextStyle) =
+    let rec private writePage (w: Writer) (page: Page) =
+        w.Length page.Width; w.Length page.Height; w.Length page.MarginTop; w.Length page.MarginRight; w.Length page.MarginBottom; w.Length page.MarginLeft
+        w.Length page.HeaderDistance; w.Length page.FooterDistance
+        writeList w (writeBlock w) page.HeaderBlocks
+        writeList w (writeBlock w) page.FooterBlocks
+        writeList w (writeBlock w) page.FirstPageHeaderBlocks
+        writeList w (writeBlock w) page.FirstPageFooterBlocks
+        writeList w (writeBlock w) page.EvenPageHeaderBlocks
+        writeList w (writeBlock w) page.EvenPageFooterBlocks
+
+    and private readPage (r: Reader) : Page = {
+        Width = r.Length(); Height = r.Length(); MarginTop = r.Length(); MarginRight = r.Length(); MarginBottom = r.Length(); MarginLeft = r.Length()
+        HeaderDistance = r.Length()
+        FooterDistance = r.Length()
+        HeaderBlocks = readList r (fun () -> readBlock r)
+        FooterBlocks = readList r (fun () -> readBlock r)
+        FirstPageHeaderBlocks = readList r (fun () -> readBlock r)
+        FirstPageFooterBlocks = readList r (fun () -> readBlock r)
+        EvenPageHeaderBlocks = readList r (fun () -> readBlock r)
+        EvenPageFooterBlocks = readList r (fun () -> readBlock r)
+    }
+
+    and private writeTextStyle (w: Writer) (style: TextStyle) =
         w.String style.FontName; w.Length style.FontSize; w.Bool style.Bold; w.Bool style.Italic
         writeColor w style.Color
         writeOption w (writeColor w) style.Background
@@ -500,6 +543,8 @@ module Codec =
         | Table table -> w.Byte 2; writeTable w table
         | ImageBlock (assetId, width, height) -> w.Byte 3; w.String assetId; w.Length width; w.Length height
         | DrawingBlock block -> w.Byte 4; writeDrawingBlock w block
+        | PageBreak -> w.Byte 5
+        | SetRunningContent (target, distance, blocks) -> w.Byte 6; w.Byte(runningContentTargetTag target); w.Length distance; writeList w (writeBlock w) blocks
 
     and private readBlock (r: Reader) : Block =
         match r.Byte() with
@@ -507,6 +552,8 @@ module Codec =
         | 2 -> Table (readTable r)
         | 3 -> ImageBlock (r.String(), r.Length(), r.Length())
         | 4 -> DrawingBlock (readDrawingBlock r)
+        | 5 -> PageBreak
+        | 6 -> SetRunningContent (runningContentTargetOfTag (r.Byte()), r.Length(), readList r (fun () -> readBlock r))
         | value -> invalidTag "block" value
 
     let encode (doc: Document) : byte[] =

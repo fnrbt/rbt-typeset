@@ -839,6 +839,15 @@ module Layout =
         | SetPageFormat format ->
             [VItemSetPageFormat format]
 
+        | SetRunningContent (target, distance, content) ->
+            if List.isEmpty content then
+                [VItemSetRunningContent (target, None, distance)]
+            else
+                let contentItems = content |> List.collect (layoutElement ctx)
+                let contentHeight = contentItems |> List.sumBy VItem.height
+                let contentBox = Box.VBox (contentItems, ctx.ContentWidth, contentHeight, 0.0<pt>)
+                [VItemSetRunningContent (target, Some contentBox, distance)]
+
     /// Layout text that wraps around a box
     and layoutWrap (ctx: LayoutContext) (boxElement: Element) (side: WrapSide) (content: Element list) : VItem list =
         // Layout the wrapped box first to get its size
