@@ -1,4 +1,4 @@
-/// Deterministic binary wire format for Typeset print payloads.
+/// Deterministic binary serialization format for Typeset document payloads.
 namespace Typeset.Wire
 
 open System
@@ -14,6 +14,7 @@ type Color = { R: byte; G: byte; B: byte; A: byte }
 type AssetKind =
     | Png
     | Jpeg
+    | Gif
     | Font
     | FontRef
 
@@ -42,11 +43,17 @@ type TextStyle = {
     StrikethroughOffset: Length
     StrikethroughThickness: Length
     BaselineShift: Length
+    Leading: Length option
 }
+
+type ImageCrop = { Left: int64; Top: int64; Right: int64; Bottom: int64 }
 
 type Inline =
     | Text of text: string * style: TextStyle
     | InlineImage of assetId: string * width: Length * height: Length
+    | InlineCroppedImage of assetId: string * crop: ImageCrop * width: Length * height: Length
+    | PageNumberText of fallback: string * style: TextStyle
+    | PageCountText of fallback: string * style: TextStyle
 
 type Alignment =
     | Left
@@ -63,6 +70,8 @@ type Paragraph = {
     LeftIndent: Length
     RightIndent: Length
     FirstLineIndent: Length
+    KeepWithNext: bool
+    KeepTogether: bool
     Inlines: Inline list
 }
 
@@ -102,6 +111,7 @@ type TableCell = {
 
 and TableRow = {
     Cells: TableCell list
+    MinHeight: Length option
     CanSplit: bool
 }
 
@@ -139,6 +149,7 @@ and DrawingCommand =
     | FillPath of color: Color * fillRule: FillRule * path: PathSegment list
     | StrokePath of style: StrokeStyle * path: PathSegment list
     | DrawImage of assetId: string * rect: Rect
+    | DrawCroppedImage of assetId: string * crop: ImageCrop * rect: Rect
     | SaveState
     | RestoreState
     | Transform of a: int64 * b: int64 * c: int64 * d: int64 * e: Length * f: Length
@@ -149,14 +160,52 @@ and DrawingBlock = {
     Commands: DrawingCommand list
 }
 
+and PlacementReference =
+    | Page
+    | ContentBox
+
+and FlowBehavior =
+    | Overlay
+    | BehindFlow
+    | ExcludeFlow of side: WrapSide * margin: Padding
+
+and WrapSide =
+    | WrapLeft
+    | WrapRight
+
+and Padding = {
+    Top: Length
+    Right: Length
+    Bottom: Length
+    Left: Length
+}
+
+and PositionedBlock = {
+    Reference: PlacementReference
+    OffsetX: Length
+    OffsetY: Length
+    Width: Length
+    Height: Length
+    Flow: FlowBehavior
+    ZIndex: int option
+    Blocks: Block list
+}
+
 and Block =
     | Paragraph of Paragraph
     | Table of Table
     | ImageBlock of assetId: string * width: Length * height: Length
+    | CroppedImageBlock of assetId: string * crop: ImageCrop * width: Length * height: Length
     | DrawingBlock of DrawingBlock
     | PageBreak
     | SetRunningContent of target: RunningContentTarget * distance: Length * blocks: Block list
     | PlacedBlock of rect: Rect * blocks: Block list
+    | PageFootnote of blocks: Block list
+    | PositionedBlock of PositionedBlock
+    /// Deterministic payload transition lowered from generic document sections; not a public authoring primitive.
+    | SetPageGeometry of Page
+    /// Deterministic payload transition lowered from generic page-number restart intent.
+    | ResetPageNumber of int
 
 and RunningContentTarget =
     | Header
@@ -166,7 +215,7 @@ and RunningContentTarget =
     | EvenPageHeader
     | EvenPageFooter
 
-type Page = {
+and Page = {
     Width: Length
     Height: Length
     MarginTop: Length
@@ -199,6 +248,15 @@ module Color =
     let rgba r g b a = { R = byte r; G = byte g; B = byte b; A = byte a }
     let rgb r g b = rgba r g b 255
 
+module ImageCrop =
+    let private scale = 1000000.0
+    let ofFractions left top right bottom : ImageCrop = {
+        Left = int64 (Math.Round(max 0.0 (min 0.999 left) * scale, MidpointRounding.AwayFromZero))
+        Top = int64 (Math.Round(max 0.0 (min 0.999 top) * scale, MidpointRounding.AwayFromZero))
+        Right = int64 (Math.Round(max 0.0 (min 0.999 right) * scale, MidpointRounding.AwayFromZero))
+        Bottom = int64 (Math.Round(max 0.0 (min 0.999 bottom) * scale, MidpointRounding.AwayFromZero))
+    }
+
 module Defaults =
     let page = {
         Width = Length.ofPoints 595.0
@@ -230,6 +288,7 @@ module Defaults =
         StrikethroughOffset = Length.ofPoints 3.0
         StrikethroughThickness = Length.ofPoints 0.5
         BaselineShift = Length.ofPoints 0.0
+        Leading = None
     }
 
     let stroke color width = { Color = color; Width = width; Dash = []; DashOffset = 0L<upt> }
@@ -251,7 +310,7 @@ module Defaults =
 
 module Codec =
     let private magic = Encoding.ASCII.GetBytes("TSETWIRE")
-    let private formatVersion = 16
+    let private formatVersion = 25
 
     type private Writer() =
         let stream = new MemoryStream()
@@ -348,8 +407,8 @@ module Codec =
     let private readColor (r: Reader) : Color =
         { R = byte (r.Byte()); G = byte (r.Byte()); B = byte (r.Byte()); A = byte (r.Byte()) }
 
-    let private assetKindTag = function Png -> 1 | Jpeg -> 2 | Font -> 3 | FontRef -> 4
-    let private assetKindOfTag = function 1 -> Png | 2 -> Jpeg | 3 -> Font | 4 -> FontRef | value -> invalidTag "asset kind" value
+    let private assetKindTag = function Png -> 1 | Jpeg -> 2 | Font -> 3 | FontRef -> 4 | Gif -> 5
+    let private assetKindOfTag = function 1 -> Png | 2 -> Jpeg | 3 -> Font | 4 -> FontRef | 5 -> Gif | value -> invalidTag "asset kind" value
     let private decorationTag = function NoDecoration -> 0 | Underline -> 1 | Strikethrough -> 2 | UnderlineStrikethrough -> 3
     let private decorationOfTag = function 0 -> NoDecoration | 1 -> Underline | 2 -> Strikethrough | 3 -> UnderlineStrikethrough | value -> invalidTag "decoration" value
     let private alignmentTag = function Left -> 0 | Center -> 1 | Right -> 2 | Justify -> 3
@@ -360,6 +419,28 @@ module Codec =
     let private fillRuleOfTag = function 0 -> NonZero | 1 -> EvenOdd | value -> invalidTag "fill rule" value
     let private runningContentTargetTag = function Header -> 1 | Footer -> 2 | FirstPageHeader -> 3 | FirstPageFooter -> 4 | EvenPageHeader -> 5 | EvenPageFooter -> 6
     let private runningContentTargetOfTag = function 1 -> Header | 2 -> Footer | 3 -> FirstPageHeader | 4 -> FirstPageFooter | 5 -> EvenPageHeader | 6 -> EvenPageFooter | value -> invalidTag "running content target" value
+    let private placementReferenceTag = function Page -> 1 | ContentBox -> 2
+    let private placementReferenceOfTag = function 1 -> Page | 2 -> ContentBox | value -> invalidTag "placement reference" value
+    let private wrapSideTag = function WrapLeft -> 1 | WrapRight -> 2
+    let private wrapSideOfTag = function 1 -> WrapLeft | 2 -> WrapRight | value -> invalidTag "wrap side" value
+
+    let private writePadding (w: Writer) (padding: Padding) =
+        w.Length padding.Top; w.Length padding.Right; w.Length padding.Bottom; w.Length padding.Left
+
+    let private readPadding (r: Reader) : Padding =
+        { Top = r.Length(); Right = r.Length(); Bottom = r.Length(); Left = r.Length() }
+
+    let private writeFlowBehavior (w: Writer) = function
+        | Overlay -> w.Byte 1
+        | BehindFlow -> w.Byte 2
+        | ExcludeFlow (side, margin) -> w.Byte 3; w.Byte(wrapSideTag side); writePadding w margin
+
+    let private readFlowBehavior (r: Reader) : FlowBehavior =
+        match r.Byte() with
+        | 1 -> Overlay
+        | 2 -> BehindFlow
+        | 3 -> ExcludeFlow (wrapSideOfTag (r.Byte()), readPadding r)
+        | value -> invalidTag "flow behavior" value
 
     let private writeAsset (w: Writer) (asset: Asset) =
         w.String asset.Id; w.Byte(assetKindTag asset.Kind); w.Bytes asset.Data
@@ -395,6 +476,7 @@ module Codec =
         w.Byte(decorationTag style.Decoration)
         w.Length style.UnderlineOffset; w.Length style.UnderlineThickness; w.Length style.StrikethroughOffset; w.Length style.StrikethroughThickness
         w.Length style.BaselineShift
+        writeOption w w.Length style.Leading
 
     and private readTextStyle (r: Reader) : TextStyle = {
         FontName = r.String(); FontSize = r.Length(); Bold = r.Bool(); Italic = r.Bool()
@@ -406,27 +488,36 @@ module Codec =
         StrikethroughOffset = r.Length()
         StrikethroughThickness = r.Length()
         BaselineShift = r.Length()
+        Leading = readOption r (fun () -> r.Length())
     }
 
     and private writeInline (w: Writer) (inlineValue: Inline) =
         match inlineValue with
         | Text (text, style) -> w.Byte 1; w.String text; writeTextStyle w style
         | InlineImage (assetId, width, height) -> w.Byte 2; w.String assetId; w.Length width; w.Length height
+        | InlineCroppedImage (assetId, crop, width, height) -> w.Byte 3; w.String assetId; writeCrop w crop; w.Length width; w.Length height
+        | PageNumberText (fallback, style) -> w.Byte 4; w.String fallback; writeTextStyle w style
+        | PageCountText (fallback, style) -> w.Byte 5; w.String fallback; writeTextStyle w style
 
     and private readInline (r: Reader) : Inline =
         match r.Byte() with
         | 1 -> Text (r.String(), readTextStyle r)
         | 2 -> InlineImage (r.String(), r.Length(), r.Length())
+        | 3 -> InlineCroppedImage (r.String(), readCrop r, r.Length(), r.Length())
+        | 4 -> PageNumberText (r.String(), readTextStyle r)
+        | 5 -> PageCountText (r.String(), readTextStyle r)
         | value -> invalidTag "inline" value
 
     and private writeParagraph (w: Writer) (para: Paragraph) =
         writeTextStyle w para.Style
-        w.Byte(alignmentTag para.Alignment); w.Length para.SpaceBefore; w.Length para.SpaceAfter; writeOption w (writeColor w) para.Background; w.Length para.LeftIndent; w.Length para.RightIndent; w.Length para.FirstLineIndent
+        w.Byte(alignmentTag para.Alignment); w.Length para.SpaceBefore; w.Length para.SpaceAfter; writeOption w (writeColor w) para.Background; w.Length para.LeftIndent; w.Length para.RightIndent; w.Length para.FirstLineIndent; w.Bool para.KeepWithNext; w.Bool para.KeepTogether
         writeList w (writeInline w) para.Inlines
 
     and private readParagraph (r: Reader) : Paragraph = {
         Style = readTextStyle r
         Alignment = alignmentOfTag (r.Byte()); SpaceBefore = r.Length(); SpaceAfter = r.Length(); Background = readOption r (fun () -> readColor r); LeftIndent = r.Length(); RightIndent = r.Length(); FirstLineIndent = r.Length()
+        KeepWithNext = r.Bool()
+        KeepTogether = r.Bool()
         Inlines = readList r (fun () -> readInline r)
     }
 
@@ -463,8 +554,8 @@ module Codec =
 
     and private readCell (r: Reader) : TableCell = { Style = readCellStyle r; ColSpan = max 1 (r.Int32()); RowSpan = max 1 (r.Int32()); Blocks = readList r (fun () -> readBlock r) }
 
-    and private writeRow (w: Writer) (row: TableRow) = w.Bool row.CanSplit; writeList w (writeCell w) row.Cells
-    and private readRow (r: Reader) : TableRow = { CanSplit = r.Bool(); Cells = readList r (fun () -> readCell r) }
+    and private writeRow (w: Writer) (row: TableRow) = w.Bool row.CanSplit; writeOption w w.Length row.MinHeight; writeList w (writeCell w) row.Cells
+    and private readRow (r: Reader) : TableRow = { CanSplit = r.Bool(); MinHeight = readOption r (fun () -> r.Length()); Cells = readList r (fun () -> readCell r) }
 
     and private writeTableColumn (w: Writer) (column: TableColumn) =
         w.Length column.Width; w.Byte(alignmentTag column.Alignment)
@@ -495,6 +586,9 @@ module Codec =
     and private writeRect (w: Writer) (rect: Rect) = w.Length rect.X; w.Length rect.Y; w.Length rect.Width; w.Length rect.Height
     and private readRect (r: Reader) : Rect = { X = r.Length(); Y = r.Length(); Width = r.Length(); Height = r.Length() }
 
+    and private writeCrop (w: Writer) (crop: ImageCrop) = w.Int64 crop.Left; w.Int64 crop.Top; w.Int64 crop.Right; w.Int64 crop.Bottom
+    and private readCrop (r: Reader) : ImageCrop = { Left = r.Int64(); Top = r.Int64(); Right = r.Int64(); Bottom = r.Int64() }
+
     and private writePathSegment (w: Writer) (segment: PathSegment) =
         match segment with
         | MoveTo p -> w.Byte 1; writePoint w p
@@ -520,6 +614,7 @@ module Codec =
         | SaveState -> w.Byte 6
         | RestoreState -> w.Byte 7
         | Transform (a, b, c, d, e, f) -> w.Byte 8; w.Int64 a; w.Int64 b; w.Int64 c; w.Int64 d; w.Length e; w.Length f
+        | DrawCroppedImage (assetId, crop, rect) -> w.Byte 9; w.String assetId; writeCrop w crop; writeRect w rect
 
     and private readDrawingCommand (r: Reader) : DrawingCommand =
         match r.Byte() with
@@ -531,6 +626,7 @@ module Codec =
         | 6 -> SaveState
         | 7 -> RestoreState
         | 8 -> Transform (r.Int64(), r.Int64(), r.Int64(), r.Int64(), r.Length(), r.Length())
+        | 9 -> DrawCroppedImage (r.String(), readCrop r, readRect r)
         | value -> invalidTag "drawing command" value
 
     and private writeDrawingBlock (w: Writer) (block: DrawingBlock) =
@@ -538,25 +634,53 @@ module Codec =
 
     and private readDrawingBlock (r: Reader) : DrawingBlock = { Width = r.Length(); Height = r.Length(); Commands = readList r (fun () -> readDrawingCommand r) }
 
+    and private writePositionedBlock (w: Writer) (block: PositionedBlock) =
+        w.Byte(placementReferenceTag block.Reference)
+        w.Length block.OffsetX; w.Length block.OffsetY; w.Length block.Width; w.Length block.Height
+        writeFlowBehavior w block.Flow
+        writeOption w w.Int32 block.ZIndex
+        writeList w (writeBlock w) block.Blocks
+
+    and private readPositionedBlock (r: Reader) : PositionedBlock = {
+        Reference = placementReferenceOfTag (r.Byte())
+        OffsetX = r.Length()
+        OffsetY = r.Length()
+        Width = r.Length()
+        Height = r.Length()
+        Flow = readFlowBehavior r
+        ZIndex = readOption r r.Int32
+        Blocks = readList r (fun () -> readBlock r)
+    }
+
     and private writeBlock (w: Writer) (block: Block) =
         match block with
         | Paragraph para -> w.Byte 1; writeParagraph w para
         | Table table -> w.Byte 2; writeTable w table
         | ImageBlock (assetId, width, height) -> w.Byte 3; w.String assetId; w.Length width; w.Length height
-        | DrawingBlock block -> w.Byte 4; writeDrawingBlock w block
-        | PageBreak -> w.Byte 5
-        | SetRunningContent (target, distance, blocks) -> w.Byte 6; w.Byte(runningContentTargetTag target); w.Length distance; writeList w (writeBlock w) blocks
-        | PlacedBlock (rect, blocks) -> w.Byte 7; writeRect w rect; writeList w (writeBlock w) blocks
+        | CroppedImageBlock (assetId, crop, width, height) -> w.Byte 4; w.String assetId; writeCrop w crop; w.Length width; w.Length height
+        | DrawingBlock block -> w.Byte 5; writeDrawingBlock w block
+        | PageBreak -> w.Byte 6
+        | SetRunningContent (target, distance, blocks) -> w.Byte 7; w.Byte(runningContentTargetTag target); w.Length distance; writeList w (writeBlock w) blocks
+        | PlacedBlock (rect, blocks) -> w.Byte 8; writeRect w rect; writeList w (writeBlock w) blocks
+        | PageFootnote blocks -> w.Byte 9; writeList w (writeBlock w) blocks
+        | PositionedBlock block -> w.Byte 10; writePositionedBlock w block
+        | SetPageGeometry page -> w.Byte 11; writePage w page
+        | ResetPageNumber number -> w.Byte 12; w.Int32 number
 
     and private readBlock (r: Reader) : Block =
         match r.Byte() with
         | 1 -> Paragraph (readParagraph r)
         | 2 -> Table (readTable r)
         | 3 -> ImageBlock (r.String(), r.Length(), r.Length())
-        | 4 -> DrawingBlock (readDrawingBlock r)
-        | 5 -> PageBreak
-        | 6 -> SetRunningContent (runningContentTargetOfTag (r.Byte()), r.Length(), readList r (fun () -> readBlock r))
-        | 7 -> PlacedBlock (readRect r, readList r (fun () -> readBlock r))
+        | 4 -> CroppedImageBlock (r.String(), readCrop r, r.Length(), r.Length())
+        | 5 -> DrawingBlock (readDrawingBlock r)
+        | 6 -> PageBreak
+        | 7 -> SetRunningContent (runningContentTargetOfTag (r.Byte()), r.Length(), readList r (fun () -> readBlock r))
+        | 8 -> PlacedBlock (readRect r, readList r (fun () -> readBlock r))
+        | 9 -> PageFootnote (readList r (fun () -> readBlock r))
+        | 10 -> PositionedBlock (readPositionedBlock r)
+        | 11 -> SetPageGeometry (readPage r)
+        | 12 -> ResetPageNumber (r.Int32())
         | value -> invalidTag "block" value
 
     let encode (doc: Document) : byte[] =

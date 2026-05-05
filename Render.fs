@@ -128,6 +128,9 @@ module Render =
     let private renderImage (_ctx: RenderContext) (name: string) (width: float<pt>) (height: float<pt>) (x: float<pt>) (y: float<pt>) : DrawCommand list =
         [Draw.image name x y width height]
 
+    let private renderCroppedImage (_ctx: RenderContext) (name: string) (crop: ImageCrop) (width: float<pt>) (height: float<pt>) (x: float<pt>) (y: float<pt>) : DrawCommand list =
+        [Draw.croppedImage name crop x y width height]
+
     /// Render styled text with color, background, and decorations
     let private renderStyledText (_ctx: RenderContext) (run: ShapedRun) (style: InlineStyle) (x: float<pt>) (y: float<pt>) : DrawCommand list =
         let w = run.TotalAdvance
@@ -192,6 +195,9 @@ module Render =
             | Image name ->
                 // y is already the bottom of the box (after height subtracted by VBox)
                 renderImage ctx name w h x y
+            | CroppedImage (name, crop) ->
+                // y is already the bottom of the box (after height subtracted by VBox)
+                renderCroppedImage ctx name crop w h x y
 
         | Box.HBox (items, _, _, _) ->
             // Render items left to right
@@ -232,9 +238,12 @@ module Render =
                 | VItemMarginNote _ -> ()  // Margin notes are positioned separately by page breaker
                 | VItemFloat _ -> ()  // Floats are positioned separately by page breaker
                 | VItemResetPageNumber _ -> ()  // Page control items don't render
-                | VItemSetPageFormat _ -> ()
+                | VItemSetPageFormat _
+                | VItemSetPageGeometry _
+                | VItemSetRunningContentDynamic _ -> ()
                 | VItemSetRunningContent _ -> ()
                 | VItemPlaced _ -> ()
+                | VItemPageFootnote _ -> ()
             ops
 
         | Box.Kern _ ->
@@ -346,8 +355,8 @@ module Render =
 
         let headerOps =
             let header =
-                if page.PageNumber = 1 then template.FirstPageHeader |> Option.orElse template.Header
-                elif page.PageNumber % 2 = 0 then template.EvenPageHeader |> Option.orElse template.Header
+                if page.SectionPageNumber = 1 then template.FirstPageHeader |> Option.orElse template.Header
+                elif page.SectionPageNumber % 2 = 0 then template.EvenPageHeader |> Option.orElse template.Header
                 else template.Header
             match header with
             | Some h ->
@@ -358,8 +367,8 @@ module Render =
 
         let footerOps =
             let footer =
-                if page.PageNumber = 1 then template.FirstPageFooter |> Option.orElse template.Footer
-                elif page.PageNumber % 2 = 0 then template.EvenPageFooter |> Option.orElse template.Footer
+                if page.SectionPageNumber = 1 then template.FirstPageFooter |> Option.orElse template.Footer
+                elif page.SectionPageNumber % 2 = 0 then template.EvenPageFooter |> Option.orElse template.Footer
                 else template.Footer
             match footer with
             | Some f ->
@@ -369,7 +378,7 @@ module Render =
             | None -> []
 
         let overlays =
-            if page.PageNumber = 1 then template.FirstPageOverlays @ template.Overlays
+            if page.SectionPageNumber = 1 then template.FirstPageOverlays @ template.Overlays
             else template.Overlays
 
         let overlayOps =
@@ -403,6 +412,55 @@ module PdfBuilder =
         Fonts = fonts
         Images = images |> Map.map (fun name _ -> name)
     }
+
+    let rec private materializeElementForPage pageNum totalPages element =
+        let materializeSpan = function
+            | Document.TextSpan.PageNumber (_, style) -> Document.TextSpan.Span (style, string pageNum)
+            | Document.TextSpan.PageCount (_, style) -> Document.TextSpan.Span (style, string totalPages)
+            | span -> span
+        let materializeElements = List.map (materializeElementForPage pageNum totalPages)
+        match element with
+        | Document.Element.RichParagraph (spans, style) -> Document.Element.RichParagraph (spans |> List.map materializeSpan, style)
+        | Document.Element.Table table ->
+            let cell (cell: Document.TableCell) : Document.TableCell = { cell with Content = materializeElements cell.Content }
+            let row (row: Document.TableRow) : Document.TableRow = { row with Cells = row.Cells |> List.map cell }
+            Document.Element.Table { table with HeaderRows = table.HeaderRows |> List.map row; BodyRows = table.BodyRows |> List.map row; FooterRows = table.FooterRows |> List.map row }
+        | Document.Element.BlockQuote elements -> Document.Element.BlockQuote (materializeElements elements)
+        | Document.Element.Styled (style, elements) -> Document.Element.Styled (style, materializeElements elements)
+        | Document.Element.Columns (config, elements) -> Document.Element.Columns (config, materializeElements elements)
+        | Document.Element.Flex (config, items) -> Document.Element.Flex (config, items |> List.map (fun item -> { item with Content = materializeElementForPage pageNum totalPages item.Content }))
+        | Document.Element.MarginNote (content, side) -> Document.Element.MarginNote (materializeElementForPage pageNum totalPages content, side)
+        | Document.Element.Float (content, position) -> Document.Element.Float (materializeElements content, position)
+        | Document.Element.Wrap (box, side, content) -> Document.Element.Wrap (materializeElementForPage pageNum totalPages box, side, materializeElements content)
+        | Document.Element.Container (content, style) -> Document.Element.Container (materializeElements content, style)
+        | Document.Element.SetRunningContent (target, distance, content) -> Document.Element.SetRunningContent (target, distance, materializeElements content)
+        | Document.Element.PositionedBlock positioned -> Document.Element.PositionedBlock { positioned with Content = materializeElements positioned.Content }
+        | Document.Element.PlacedBlock (x, y, width, height, content) -> Document.Element.PlacedBlock (x, y, width, height, materializeElements content)
+        | Document.Element.PageFootnote content -> Document.Element.PageFootnote (materializeElements content)
+        | other -> other
+
+    let private runningBox ctx pageNum totalPages content =
+        let items = content |> List.map (materializeElementForPage pageNum totalPages) |> List.collect (Layout.Layout.layoutElement ctx)
+        let height = items |> List.sumBy VItem.height
+        Box.VBox (items, ctx.ContentWidth, height, 0.0<pt>)
+
+    let private withInitialRunningContent ctx (doc: Document.Document) =
+        let toRunningContent (content: Document.RunningContentDefinition) =
+            let measured = runningBox ctx 1 1 content.Content
+            Some {
+                Height = Box.totalHeight measured
+                Distance = content.Distance
+                Build = fun pageNum totalPages -> runningBox ctx pageNum totalPages content.Content
+            }
+        let applyOne template (content: Document.RunningContentDefinition) =
+            match content.Target with
+            | RunningHeader -> { template with Header = toRunningContent content }
+            | RunningFooter -> { template with Footer = toRunningContent content }
+            | RunningFirstPageHeader -> { template with FirstPageHeader = toRunningContent content }
+            | RunningFirstPageFooter -> { template with FirstPageFooter = toRunningContent content }
+            | RunningEvenPageHeader -> { template with EvenPageHeader = toRunningContent content }
+            | RunningEvenPageFooter -> { template with EvenPageFooter = toRunningContent content }
+        (Document.Document.firstPageTemplate doc, Document.Document.firstInitialRunningContent doc) ||> List.fold applyOne
 
     /// Walk a list of DrawOp lists and accumulate, per font name, the set of
     /// glyph IDs referenced. We track the current font as we traverse so
@@ -502,6 +560,17 @@ module PdfBuilder =
                 match addPng builder name imgInfo.Data with
                 | Ok _ -> ()
                 | Error error -> invalidOp (sprintf "Invalid PNG image '%s': %s" name error)
+            | RgbFlate ->
+                let pdfInfo: FsPdf.Image.ImageInfo = {
+                    Width = imgInfo.PixelWidth
+                    Height = imgInfo.PixelHeight
+                    ColorSpace = "DeviceRGB"
+                    BitsPerComponent = 8
+                    Data = imgInfo.Data
+                    Filter = Some "FlateDecode"
+                }
+                let imgRef = FsPdf.Image.toXObject builder.Doc pdfInfo
+                builder.Images <- Map.add name imgRef builder.Images
 
         let imageNames = images |> Map.keys |> List.ofSeq
         for (geom, ops) in remappedPages do
@@ -553,12 +622,12 @@ module PdfBuilder =
             | Some h -> Layout.LayoutContext.withHyphenation h ctx
             | None -> ctx
 
-        let vitems = doc.Elements |> List.collect (Layout.Layout.layoutElement ctx)
+        let vitems = Layout.Layout.layoutSectionedDocumentWithContext doc ctx
 
         // Break into pages
         let pageParams = {
             PageBreakParams.defaults with
-                Template = doc.PageTemplate
+                Template = withInitialRunningContent ctx doc
         }
         let pages = PageBreaker.breakPages pageParams vitems
 
@@ -577,12 +646,12 @@ module PdfBuilder =
             | Some h -> Layout.LayoutContext.withHyphenation h ctx
             | None -> ctx
 
-        let vitems = doc.Elements |> List.collect (Layout.Layout.layoutElement ctx)
+        let vitems = Layout.Layout.layoutSectionedDocumentWithContext doc ctx
 
         // Break into pages
         let pageParams = {
             PageBreakParams.defaults with
-                Template = doc.PageTemplate
+                Template = withInitialRunningContent ctx doc
         }
         let pages = PageBreaker.breakPages pageParams vitems
 

@@ -201,6 +201,15 @@ module HtmlBuilder =
             match spanStyleToCss ss with
             | Some css -> sprintf "<span style=\"%s\">%s</span>" css (escapeHtml s)
             | None -> escapeHtml s
+        | TextSpan.InlineImage (name, width, height) ->
+            sprintf "<img src=\"%s\" style=\"width: %.3fpt; height: %.3fpt\" />" (escapeHtml name) (float width) (float height)
+        | TextSpan.InlineCroppedImage (name, _, width, height) ->
+            sprintf "<img src=\"%s\" style=\"width: %.3fpt; height: %.3fpt\" />" (escapeHtml name) (float width) (float height)
+        | TextSpan.PageNumber (fallback, ss)
+        | TextSpan.PageCount (fallback, ss) ->
+            match spanStyleToCss ss with
+            | Some css -> sprintf "<span style=\"%s\">%s</span>" css (escapeHtml fallback)
+            | None -> escapeHtml fallback
 
     /// Render RichText to HTML
     let private renderRichText (rt: RichText) =
@@ -458,16 +467,29 @@ module HtmlBuilder =
             ()
 
         | SetPageFormat _ ->
-            // Page format control is PDF-only, not applicable to HTML
+            // Page controls are PDF-only, not applicable to HTML
             ()
 
         | SetRunningContent _ ->
             // Running content control is PDF-only, not applicable to HTML
             ()
 
+        | PositionedBlock positioned ->
+            for e in positioned.Content do
+                renderElement opts e sb
+
         | PlacedBlock (_, _, _, _, content) ->
             for e in content do
                 renderElement opts e sb
+
+        | PageFootnote content ->
+            sb.AppendLine("<aside class=\"page-footnote\">") |> ignore
+            for e in content do
+                renderElement opts e sb
+            sb.AppendLine("</aside>") |> ignore
+
+        | DrawingBlock (width, height, _) ->
+            sb.AppendLine(sprintf "<div style=\"width: %.3fpt; height: %.3fpt\"></div>" (float width) (float height)) |> ignore
 
     /// Generate the base CSS style block
     let private generateStyleBlock (opts: HtmlOptions) =
@@ -542,7 +564,7 @@ module HtmlBuilder =
             sb.AppendLine("<div class=\"ts-document\">") |> ignore
 
         // Render all elements
-        for elem in doc.Elements do
+        for elem in Document.Document.effectiveElements doc do
             renderElement opts elem sb
 
         if opts.FullDocument then

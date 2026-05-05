@@ -3,7 +3,7 @@ namespace Typeset.Wire
 open System
 open System.Text
 
-module FontRefs =
+module internal FontRefs =
     type ServerFont = {
         Reference: string
         Family: string

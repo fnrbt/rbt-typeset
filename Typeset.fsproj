@@ -22,7 +22,7 @@
     <Compile Include="PageBreaking.fs" />
     <Compile Include="Styles.fs" />
     <Compile Include="Drawing.fs" />
-    <Compile Include="Wire.fs" />
+    <Compile Include="DocumentPayload.fs" />
     <Compile Include="Document.fs" />
     <Compile Include="HtmlBuilder.fs" />
     <Compile Include="Layout.fs" />
@@ -30,8 +30,9 @@
     <Compile Include="Render.fs" />
     <Compile Include="FontResources.fs" />
     <Compile Include="Typeset.fs" />
-    <Compile Include="WireFonts.fs" />
-    <Compile Include="WireRender.fs" />
+    <Compile Include="DocumentPayloadFonts.fs" />
+    <Compile Include="DocumentPayloadAdapter.fs" />
+    <Compile Include="Serialization.fs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../pdf/FsPdf.fsproj" />

@@ -33,6 +33,7 @@ and TableCell = {
 /// Table row
 and TableRow = {
     Cells: TableCell list
+    MinHeight: float<pt> option
     CanSplit: bool
 }
 
@@ -107,6 +108,34 @@ and FlexConfig = {
     Gap: float<pt>
 }
 
+/// Reference box for positioned content.
+and PlacementReference =
+    /// Offset from the physical page top-left.
+    | Page
+    /// Offset from the content box top-left inside page margins.
+    | ContentBox
+
+/// Generic flow behavior for positioned content.
+and FlowBehavior =
+    /// Paint over normal flow without reserving space.
+    | Overlay
+    /// Paint behind normal flow without reserving space.
+    | BehindFlow
+    /// Exclude normal flow around the positioned rectangle.
+    | ExcludeFlow of side: WrapSide * margin: Padding
+
+/// Authoring-level positioned content with generic layout intent.
+and PositionedContent = {
+    Content: Element list
+    Reference: PlacementReference
+    OffsetX: float<pt>
+    OffsetY: float<pt>
+    Width: float<pt>
+    Height: float<pt>
+    Flow: FlowBehavior
+    ZIndex: int option
+}
+
 /// Text decoration (underline, strikethrough)
 and TextDecoration =
     | NoDecoration
@@ -161,6 +190,14 @@ and TextSpan =
     | Styled of TextStyle * string
     /// Text with span style (color, decoration, etc.)
     | Span of SpanStyle * string
+    /// Inline image embedded in paragraph flow
+    | InlineImage of name: string * width: float<pt> * height: float<pt>
+    /// Inline cropped image embedded in paragraph flow
+    | InlineCroppedImage of name: string * crop: ImageCrop * width: float<pt> * height: float<pt>
+    /// Current page number text, with fallback used before page context is available.
+    | PageNumber of fallback: string * style: SpanStyle
+    /// Total page count text, with fallback used before page context is available.
+    | PageCount of fallback: string * style: SpanStyle
 
 /// Rich text is a sequence of styled spans
 and RichText = TextSpan list
@@ -215,8 +252,37 @@ and Element =
     | SetPageFormat of format: Boxes.PageNumberFormat
     /// Set running page content from this point in the flow
     | SetRunningContent of target: Boxes.RunningContentTarget * distance: float<pt> * content: Element list
+    /// Place nested content with generic page/content-box positioning intent.
+    | PositionedBlock of positioned: PositionedContent
     /// Place nested content at an absolute page coordinate without consuming flow height.
     | PlacedBlock of x: float<pt> * y: float<pt> * width: float<pt> * height: float<pt> * content: Element list
+    /// Page-bottom note content anchored at the current flow position.
+    | PageFootnote of content: Element list
+    /// Backend-neutral drawing commands in a fixed-size flow block.
+    | DrawingBlock of width: float<pt> * height: float<pt> * commands: Drawing.DrawCommand list
+
+/// Generic page running content active from a document or section boundary.
+and RunningContentDefinition = {
+    /// Header/footer slot to update; source adapters resolve format-specific flags before choosing this target.
+    Target: Boxes.RunningContentTarget
+    /// Distance from the corresponding page edge.
+    Distance: float<pt>
+    /// Generic document elements rendered in the running-content slot.
+    Content: Element list
+}
+
+/// Generic paged-document section. This is a layout region, not a DOCX section mirror.
+and DocumentSection = {
+    /// Page geometry and other generic page-template settings for this section.
+    PageTemplate: PageTemplate
+    /// Running content active at the start of this section.
+    /// Source-format inheritance and flags must be resolved before populating this field.
+    InitialRunningContent: RunningContentDefinition list
+    /// Optional page-number restart active at the start of this section.
+    PageNumberStart: int option
+    /// Flow content belonging to this section.
+    Elements: Element list
+}
 
 /// Which margin for margin notes
 and MarginSide =
@@ -276,8 +342,13 @@ type Document = {
     Stylesheet: StyleSheet
     /// Page template
     PageTemplate: PageTemplate
+    /// Initial running page content active before body flow starts.
+    InitialRunningContent: RunningContentDefinition list
     /// Document content
     Elements: Element list
+    /// Explicit generic document sections. When present, section metadata drives page geometry and running content.
+    /// Source-format section semantics should be flattened before populating this field.
+    Sections: DocumentSection list
 }
 
 /// Default document settings
@@ -287,14 +358,45 @@ module Document =
         Author = None
         Stylesheet = DefaultStyles.defaults
         PageTemplate = PageTemplate.defaults
+        InitialRunningContent = []
         Elements = []
+        Sections = []
     }
 
     let withTitle title doc = { doc with Title = Some title }
     let withAuthor author doc = { doc with Author = Some author }
     let withStylesheet styles doc = { doc with Stylesheet = styles }
-    let withPageTemplate template doc = { doc with PageTemplate = template }
-    let withElements elements doc = { doc with Elements = elements }
+    let withPageTemplate template (doc: Document) = { doc with PageTemplate = template }
+    let withInitialRunningContent content (doc: Document) = { doc with InitialRunningContent = content }
+    let withElements elements (doc: Document) = { doc with Elements = elements }
+    let withSections sections (doc: Document) = { doc with Sections = sections }
+
+    let effectiveSections doc =
+        if doc.Sections.IsEmpty then
+            [{ PageTemplate = doc.PageTemplate; InitialRunningContent = doc.InitialRunningContent; PageNumberStart = None; Elements = doc.Elements }]
+        else doc.Sections
+
+    let firstPageTemplate doc =
+        match effectiveSections doc with
+        | section :: _ -> section.PageTemplate
+        | [] -> doc.PageTemplate
+
+    let firstInitialRunningContent doc =
+        match effectiveSections doc with
+        | section :: _ -> section.InitialRunningContent
+        | [] -> doc.InitialRunningContent
+
+    let effectiveElements doc =
+        match effectiveSections doc with
+        | [] -> []
+        | first :: rest ->
+            let mutable previousTemplate = first.PageTemplate
+            let mutable elements = first.Elements
+            for section in rest do
+                let controls = [PageBreak] @ (section.PageNumberStart |> Option.map ResetPageNumber |> Option.toList)
+                elements <- elements @ controls @ section.Elements
+                previousTemplate <- section.PageTemplate
+            elements
 
 /// Computation expression builder for documents
 type DocumentBuilder() =
@@ -437,8 +539,8 @@ module Table =
     let textCell text = cell [Paragraph(text, None)]
     let styledCell style content = { Content = content; ColSpan = 1; RowSpan = 1; Style = Some style }
     let spanCell colspan content = { Content = content; ColSpan = colspan; RowSpan = 1; Style = None }
-    let row cells = { Cells = cells; CanSplit = true }
-    let keepTogetherRow cells = { Cells = cells; CanSplit = false }
+    let row cells = { Cells = cells; MinHeight = None; CanSplit = true }
+    let keepTogetherRow cells = { Cells = cells; MinHeight = None; CanSplit = false }
 
     let create columns headerRows bodyRows =
         Table { Columns = columns

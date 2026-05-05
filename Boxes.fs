@@ -61,6 +61,7 @@ type Content =
     | StyledText of run: ShapedRun * style: InlineStyle
     | Rule
     | Image of name: string
+    | CroppedImage of name: string * crop: ImageCrop
 
 /// Box types
 [<RequireQualifiedAccess>]
@@ -121,16 +122,22 @@ and VItem =
     | VItemResetPageNumber of newNumber: int
     /// Set page number format (takes effect on the next page)
     | VItemSetPageFormat of format: PageNumberFormat
+    /// Set page geometry for following content.
+    | VItemSetPageGeometry of width: float<pt> * height: float<pt> * marginTop: float<pt> * marginBottom: float<pt> * marginLeft: float<pt> * marginRight: float<pt>
     /// Set or clear running page content from this point in the flow
     | VItemSetRunningContent of target: RunningContentTarget * content: Box option * distance: float<pt>
+    | VItemSetRunningContentDynamic of target: RunningContentTarget * height: float<pt> * build: (int -> int -> Box) * distance: float<pt>
     /// Page-positioned content that does not consume flow height.
-    | VItemPlaced of content: Box * x: float<pt> * y: float<pt>
+    | VItemPlaced of content: Box * x: float<pt> * y: float<pt> * zIndex: int option
+    /// Page-bottom note content that reserves space on the current page.
+    | VItemPageFootnote of content: Box
 
 /// Positioned box
 type PositionedBox = {
     Box: Box
     X: float<pt>
     Y: float<pt>
+    ZIndex: int option
 }
 
 /// Glue helpers
@@ -220,6 +227,9 @@ module Box =
     let image (name: string) (width: float<pt>) (height: float<pt>) : Box =
         Box.Content (Image name, width, height, 0.0<pt>)
 
+    let croppedImage (name: string) (crop: ImageCrop) (width: float<pt>) (height: float<pt>) : Box =
+        Box.Content (CroppedImage (name, crop), width, height, 0.0<pt>)
+
     /// Create a styled cell with background color and borders
     let cell (background: Color option) (borderTop: BorderStyle option) (borderRight: BorderStyle option) (borderBottom: BorderStyle option) (borderLeft: BorderStyle option) (paddingLeft: float<pt>) (paddingRight: float<pt>) (content: Box) : Box =
         Box.Cell (content, background, borderTop, borderRight, borderBottom, borderLeft, paddingLeft, paddingRight)
@@ -279,9 +289,12 @@ module VItem =
         | VItemFloat _ -> 0.0<pt>  // Floats don't take space in main flow
         | VItemTableRow (row, _, _) -> Box.totalHeight row  // Only the row height, headers tracked separately
         | VItemResetPageNumber _ -> 0.0<pt>  // Control items take no space
-        | VItemSetPageFormat _ -> 0.0<pt>
+        | VItemSetPageFormat _
+        | VItemSetPageGeometry _ -> 0.0<pt>
+        | VItemSetRunningContentDynamic _ -> 0.0<pt>
         | VItemSetRunningContent _ -> 0.0<pt>
         | VItemPlaced _ -> 0.0<pt>
+        | VItemPageFootnote _ -> 0.0<pt>
 
     let width = function
         | VItemBox b -> Box.width b
@@ -291,9 +304,12 @@ module VItem =
         | VItemFloat _ -> 0.0<pt>
         | VItemTableRow (row, _, _) -> Box.width row
         | VItemResetPageNumber _ -> 0.0<pt>
-        | VItemSetPageFormat _ -> 0.0<pt>
+        | VItemSetPageFormat _
+        | VItemSetPageGeometry _ -> 0.0<pt>
+        | VItemSetRunningContentDynamic _ -> 0.0<pt>
         | VItemSetRunningContent _ -> 0.0<pt>
         | VItemPlaced _ -> 0.0<pt>
+        | VItemPageFootnote _ -> 0.0<pt>
 
     /// Get the row box from a table row item
     let rowBox = function
