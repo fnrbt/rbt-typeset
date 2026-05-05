@@ -94,7 +94,7 @@ let private sampleDoc assets =
         ]
     }
     {
-        Version = 25
+        Version = 26
         Page = { Defaults.page with MarginTop = pt 36.0; HeaderDistance = pt 24.0; FooterDistance = pt 30.0; HeaderBlocks = [Paragraph paragraph]; FooterBlocks = [Paragraph paragraph]; FirstPageHeaderBlocks = [Paragraph paragraph]; FirstPageFooterBlocks = [Paragraph paragraph]; EvenPageHeaderBlocks = [Paragraph paragraph]; EvenPageFooterBlocks = [Paragraph paragraph] }
         Assets = assets
         Blocks = [ Paragraph paragraph; PageBreak; SetRunningContent (Header, pt 18.0, [Paragraph paragraph]); Table table; ImageBlock ("img-a", pt 64.0, pt 32.0); CroppedImageBlock ("img-a", crop, pt 40.0, pt 24.0); DrawingBlock drawing; PlacedBlock ({ X = pt 40.0; Y = pt 500.0; Width = pt 120.0; Height = pt 48.0 }, [Paragraph paragraph]); PageFootnote [Paragraph paragraph] ]
@@ -174,7 +174,7 @@ let private rendersPdf () =
         Inlines = [ Text ("Running header", Defaults.textStyle) ]
     }
     let doc = {
-        Version = 25
+        Version = 26
         Page = { Defaults.page with HeaderDistance = pt 30.0; HeaderBlocks = [Paragraph header]; FirstPageHeaderBlocks = [Paragraph { header with Inlines = [ Text ("First page header", Defaults.textStyle) ] }]; EvenPageHeaderBlocks = [Paragraph { header with Inlines = [ Text ("Even page header", Defaults.textStyle) ] }] }
         Assets = []
         Blocks = [
@@ -199,7 +199,7 @@ let private rendersPdf () =
 let private rendersInlineImageParagraph () =
     let png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8/5+hnoEIwDiqkL4KAejfB/hZGqLkAAAAAElFTkSuQmCC")
     let doc = {
-        Version = 25
+        Version = 26
         Page = Defaults.page
         Assets = [ { Id = "img-a"; Kind = Png; Data = png } ]
         Blocks = [
@@ -246,7 +246,7 @@ let private lowersCroppedImagesToClippedPdfOps () =
 let private rendersServerFontRef () =
     let style = { Defaults.textStyle with FontName = "Calibri-BoldItalic" }
     let doc = {
-        Version = 25
+        Version = 26
         Page = Defaults.page
         Assets = [ Typeset.Serialization.Fonts.assetForFace "Calibri-BoldItalic" |> Option.get ]
         Blocks = [

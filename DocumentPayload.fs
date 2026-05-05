@@ -44,6 +44,7 @@ type TextStyle = {
     StrikethroughThickness: Length
     BaselineShift: Length
     Leading: Length option
+    LineHeightMultiplier: float option
 }
 
 type ImageCrop = { Left: int64; Top: int64; Right: int64; Bottom: int64 }
@@ -289,6 +290,7 @@ module Defaults =
         StrikethroughThickness = Length.ofPoints 0.5
         BaselineShift = Length.ofPoints 0.0
         Leading = None
+        LineHeightMultiplier = None
     }
 
     let stroke color width = { Color = color; Width = width; Dash = []; DashOffset = 0L<upt> }
@@ -310,7 +312,7 @@ module Defaults =
 
 module Codec =
     let private magic = Encoding.ASCII.GetBytes("TSETWIRE")
-    let private formatVersion = 25
+    let private formatVersion = 26
 
     type private Writer() =
         let stream = new MemoryStream()
@@ -324,6 +326,7 @@ module Codec =
         member _.Int64(value: int64) =
             for shift in [56; 48; 40; 32; 24; 16; 8; 0] do
                 stream.WriteByte(byte ((value >>> shift) &&& 0xffL))
+        member this.Float64(value: float) = this.Int64(BitConverter.DoubleToInt64Bits value)
         member this.Length(value: Length) = this.Int64(int64 value)
         member this.String(value: string) =
             let bytes = Encoding.UTF8.GetBytes(value)
@@ -363,6 +366,7 @@ module Codec =
             for i in 0 .. 7 do value <- (value <<< 8) ||| int64 bytes.[offset + i]
             offset <- offset + 8
             value
+        member this.Float64() = BitConverter.Int64BitsToDouble(this.Int64())
         member this.Length() : Length = this.Int64() * 1L<upt>
         member this.String() =
             let len = this.Int32()
@@ -477,6 +481,7 @@ module Codec =
         w.Length style.UnderlineOffset; w.Length style.UnderlineThickness; w.Length style.StrikethroughOffset; w.Length style.StrikethroughThickness
         w.Length style.BaselineShift
         writeOption w w.Length style.Leading
+        writeOption w w.Float64 style.LineHeightMultiplier
 
     and private readTextStyle (r: Reader) : TextStyle = {
         FontName = r.String(); FontSize = r.Length(); Bold = r.Bool(); Italic = r.Bool()
@@ -489,6 +494,7 @@ module Codec =
         StrikethroughThickness = r.Length()
         BaselineShift = r.Length()
         Leading = readOption r (fun () -> r.Length())
+        LineHeightMultiplier = readOption r (fun () -> r.Float64())
     }
 
     and private writeInline (w: Writer) (inlineValue: Inline) =

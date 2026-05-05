@@ -79,7 +79,7 @@ type NativeShaper(fonts: Map<string, Api.ParsedFont>) =
               FontSize = fontSize
               Ascender = toPoints font fontSize metrics.Ascender
               Descender = toPoints font fontSize (-metrics.Descender)
-              LineHeight = toPoints font fontSize (metrics.Ascender - metrics.Descender)
+              LineHeight = toPoints font fontSize (metrics.Ascender - metrics.Descender + metrics.LineGap)
               SpaceWidth = spaceWidth
               EmWidth = fontSize }
 

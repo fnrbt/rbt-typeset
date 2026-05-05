@@ -97,6 +97,7 @@ module internal Adapter =
         Color = toColor style.Color
         Tracking = 0.0<pt>
         Leading = style.Leading |> Option.map toPt
+        LineHeightMultiplier = style.LineHeightMultiplier
     }
 
     let private toParagraphStyle (para: Wire.Paragraph) =

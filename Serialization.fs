@@ -22,7 +22,7 @@ module Binary =
         Data: byte[]
     }
 
-    let private version = 25
+    let private version = 26
 
     let private length (value: float<pt>) =
         Wire.Length.ofPoints (float value)
@@ -60,6 +60,7 @@ module Binary =
         StrikethroughThickness = length 0.0<pt>
         BaselineShift = length 0.0<pt>
         Leading = style.Leading |> Option.map length
+        LineHeightMultiplier = style.LineHeightMultiplier
     }
 
     let private spanTextStyle (baseStyle: Styles.TextStyle) (spanStyle: SpanStyle) : Wire.TextStyle =
@@ -80,7 +81,8 @@ module Binary =
             StrikethroughOffset = spanStyle.StrikethroughOffset |> Option.defaultValue 0.0<pt> |> length
             StrikethroughThickness = spanStyle.StrikethroughThickness |> Option.defaultValue 0.0<pt> |> length
             BaselineShift = length baseline
-            Leading = None }
+            Leading = None
+            LineHeightMultiplier = None }
 
     let private alignment = function
         | RaggedRight -> Wire.Left
