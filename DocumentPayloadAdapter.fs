@@ -150,10 +150,17 @@ module internal Adapter =
 
     let private paragraphToElementsForPage page (para: Wire.Paragraph) : Element list =
         let textSpans = para.Inlines |> List.choose (toSpanForPage page)
-        let textElements =
-            if List.isEmpty textSpans then []
-            else [RichParagraph (textSpans, toParagraphStyle para)]
-        textElements
+        let hasLayoutMetadata =
+            para.Alignment <> Wire.Left
+            || para.LeftIndent <> Wire.Length.ofPoints 0.0
+            || para.RightIndent <> Wire.Length.ofPoints 0.0
+            || para.FirstLineIndent <> Wire.Length.ofPoints 0.0
+        if List.isEmpty textSpans && not hasLayoutMetadata then []
+        else [RichParagraph (textSpans, toParagraphStyle para)]
+
+    let private cellParagraphToElementsForPage page (para: Wire.Paragraph) : Element list =
+        let textSpans = para.Inlines |> List.choose (toSpanForPage page)
+        if List.isEmpty textSpans then [] else [RichParagraph (textSpans, toParagraphStyle para)]
 
     let private toBorder (stroke: Wire.StrokeStyle) : Typeset.BorderStyle = {
         Color = toColor stroke.Color
@@ -205,7 +212,7 @@ module internal Adapter =
         | Wire.ResetPageNumber number -> [Element.ResetPageNumber number]
 
     and private toCellForPage page (cell: Wire.TableCell) : Document.TableCell = {
-        Content = cell.Blocks |> List.collect (toElementsForPage page)
+        Content = cell.Blocks |> List.collect (function | Wire.Paragraph para -> cellParagraphToElementsForPage page para | block -> toElementsForPage page block)
         ColSpan = max 1 cell.ColSpan
         RowSpan = max 1 cell.RowSpan
         Style = Some (toCellStyle cell.Style)
