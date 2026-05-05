@@ -331,38 +331,10 @@ module Layout =
             | BaselineShift.Normal -> false
         | _ -> false
 
-    /// Check if we should add space between two spans
-    let private needsSpaceBetween (prevSpan: TextSpan) (currSpan: TextSpan) : bool =
-        // Never add space around subscript/superscript
-        if hasBaselineShift prevSpan || hasBaselineShift currSpan then false
-        else
-            let prevText = spanText prevSpan
-            let currText = spanText currSpan
-            if prevText.Length = 0 || currText.Length = 0 then false
-            else
-                let lastChar = prevText.[prevText.Length - 1]
-                let firstChar = currText.[0]
-                // Don't add space if previous ends with space/punctuation or current starts with space/punctuation
-                let isSpaceOrPunct c = System.Char.IsWhiteSpace c || System.Char.IsPunctuation c
-                not (isSpaceOrPunct lastChar) && not (isSpaceOrPunct firstChar)
-
     /// Convert rich text (list of spans) to HItems
     let private richTextToHItems (shaper: IShaper) (baseFont: string) (fontSize: float<pt>) (hyphenate: TextToItems.HyphenationFn option) (spans: RichText) : HItem list =
-        let metrics = shaper.GetMetrics baseFont fontSize
-        let space = Build.spaceGlue metrics
-
         spans
-        |> List.mapi (fun i span ->
-            let items = spanToHItems shaper baseFont fontSize hyphenate span
-            // Add space between spans only when needed
-            if i = 0 || items.IsEmpty then items
-            else
-                let prevSpan = spans.[i - 1]
-                if needsSpaceBetween prevSpan span then
-                    [HItemGlue space] @ items
-                else
-                    items)
-        |> List.concat
+        |> List.collect (spanToHItems shaper baseFont fontSize hyphenate)
 
     let layoutParagraph (ctx: LayoutContext) (style: ParagraphStyle) (text: string) : VItem list =
         if System.String.IsNullOrWhiteSpace text then blankParagraphItems ctx style
