@@ -31,6 +31,8 @@ type TextStyle = {
     Tracking: float<pt>
     /// Line height override (None = use font metrics)
     Leading: float<pt> option
+    /// Multiplier applied to the resolved font metric line height
+    LineHeightMultiplier: float option
 }
 
 /// Vertical alignment options
@@ -183,6 +185,7 @@ module DefaultStyles =
         Color = Colors.black
         Tracking = 0.0<pt>
         Leading = None
+        LineHeightMultiplier = None
     }
 
     let body = {

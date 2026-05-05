@@ -60,7 +60,7 @@ type FontMetrics = {
     Ascender: float<pt>
     /// Depth below baseline (positive value)
     Descender: float<pt>
-    /// Recommended line height (leading)
+    /// Recommended metric line height for one line of text
     LineHeight: float<pt>
     /// Width of a space character
     SpaceWidth: float<pt>

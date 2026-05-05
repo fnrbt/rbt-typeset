@@ -139,6 +139,14 @@ module LayoutContext =
 
 /// Layout functions
 module Layout =
+    let private textLineHeight (ctx: LayoutContext) (style: TextStyle) =
+        match style.Leading, style.LineHeightMultiplier with
+        | Some leading, _ -> leading
+        | None, Some multiplier ->
+            let metrics = ctx.Shaper.GetMetrics style.FontName style.FontSize
+            metrics.LineHeight * multiplier
+        | None, None -> style.FontSize * 1.2
+
     let rec private materializeElementForPage pageNum totalPages element =
         let materializeSpan = function
             | TextSpan.PageNumber (_, style) -> TextSpan.Span (style, string pageNum)
@@ -160,7 +168,7 @@ module Layout =
             [VItemBox (Box.VBox (items, width, height, 0.0<pt>))]
 
     let private blankParagraphItems (ctx: LayoutContext) (style: ParagraphStyle) =
-        let lineHeight = style.Text.Leading |> Option.defaultValue (style.Text.FontSize * 1.2)
+        let lineHeight = textLineHeight ctx style.Text
         let line = Box.HBox ([], ctx.ContentWidth - style.LeftIndent - style.RightIndent, lineHeight, 0.0<pt>)
         let before = if style.SpaceBefore > 0.0<pt> then [VItemGlue (Glue.fixedWidth style.SpaceBefore)] else []
         let after = if style.SpaceAfter > 0.0<pt> then [VItemGlue (Glue.fixedWidth style.SpaceAfter)] else []
@@ -379,12 +387,12 @@ module Layout =
 
             for box in lineBoxes do
                 let box =
-                    match style.Text.Leading with
-                    | Some leading when Box.totalHeight box < leading ->
+                    let leading = textLineHeight ctx style.Text
+                    if Box.totalHeight box < leading then
                         match box with
                         | Box.HBox (items, w, h, d) -> Box.HBox (items, w, h + (leading - Box.totalHeight box), d)
                         | other -> other
-                    | _ -> box
+                    else box
                 let box =
                     match style.BackgroundColor with
                     | Some color -> Box.cell (Some color) None None None None 0.0<pt> 0.0<pt> box
@@ -437,12 +445,12 @@ module Layout =
 
             for box in lineBoxes do
                 let box =
-                    match style.Text.Leading with
-                    | Some leading when Box.totalHeight box < leading ->
+                    let leading = textLineHeight ctx style.Text
+                    if Box.totalHeight box < leading then
                         match box with
                         | Box.HBox (items, w, h, d) -> Box.HBox (items, w, h + (leading - Box.totalHeight box), d)
                         | other -> other
-                    | _ -> box
+                    else box
                 let box =
                     match style.BackgroundColor with
                     | Some color -> Box.cell (Some color) None None None None 0.0<pt> 0.0<pt> box
