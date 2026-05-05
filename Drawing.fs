@@ -74,6 +74,7 @@ type DrawCommand =
     | FillPath of color: Color * fillRule: FillRule * path: PathSegment list
     | StrokePath of style: StrokeStyle * path: PathSegment list
     | DrawImage of name: string * rect: Rect
+    | DrawCroppedImage of name: string * crop: ImageCrop * rect: Rect
     | SaveState
     | RestoreState
     | Transform of Transform
@@ -84,6 +85,7 @@ module Draw =
     let fillRect color x y width height = FillRect (color, rect x y width height)
     let strokeRect style x y width height = StrokeRect (style, rect x y width height)
     let image name x y width height = DrawImage (name, rect x y width height)
+    let croppedImage name crop x y width height = DrawCroppedImage (name, crop, rect x y width height)
 
 module Pdf =
     open FsPdf
@@ -206,6 +208,37 @@ module Pdf =
             strokeStyleOps style @ pathOps path @ [DrawOp.Stroke] @ resetStrokeStyleOps style
         | DrawCommand.DrawImage (name, rect) ->
             match ctx.Images.TryFind name with
+            | Some imgRef ->
+                [
+                    DrawOp.SaveState
+                    DrawOp.Transform (float rect.Width, 0.0, 0.0, float rect.Height, float rect.X, float rect.Y)
+                    DrawOp.DrawXObject imgRef
+                    DrawOp.RestoreState
+                ]
+            | None ->
+                let style = StrokeStyle.create (Colors.gray 0.5) 1.0<pt>
+                strokeStyleOps style @ [
+                    DrawOp.Rect (float rect.X, float rect.Y, float rect.Width, float rect.Height)
+                    DrawOp.Stroke
+                ] @ resetStrokeStyleOps style
+        | DrawCommand.DrawCroppedImage (name, crop, rect) ->
+            match ctx.Images.TryFind name with
+            | Some imgRef when not (ImageCrop.isEmpty crop) && crop.Left + crop.Right < 0.999 && crop.Top + crop.Bottom < 0.999 ->
+                let visibleWidth = 1.0 - crop.Left - crop.Right
+                let visibleHeight = 1.0 - crop.Top - crop.Bottom
+                let expandedWidth = float rect.Width / visibleWidth
+                let expandedHeight = float rect.Height / visibleHeight
+                let expandedX = float rect.X - expandedWidth * crop.Left
+                let expandedY = float rect.Y - expandedHeight * crop.Bottom
+                [
+                    DrawOp.SaveState
+                    DrawOp.Rect (float rect.X, float rect.Y, float rect.Width, float rect.Height)
+                    DrawOp.ClipPath
+                    DrawOp.EndPath
+                    DrawOp.Transform (expandedWidth, 0.0, 0.0, expandedHeight, expandedX, expandedY)
+                    DrawOp.DrawXObject imgRef
+                    DrawOp.RestoreState
+                ]
             | Some imgRef ->
                 [
                     DrawOp.SaveState

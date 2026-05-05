@@ -37,7 +37,7 @@ type private TableRowPlan = {
 }
 
 module TableLayoutPolicy =
-    let private defaultResolveColumns contentWidth columns =
+    let private defaultResolveColumns contentWidth (columns: ColumnDef list) =
         let count = List.length columns
         if count = 0 then
             []
@@ -89,6 +89,7 @@ type LayoutContext = {
     Shaper: IShaper
     Stylesheet: StyleSheet
     Policy: LayoutPolicy
+    Geometry: PageGeometry
     ContentWidth: float<pt>
     LineBreakParams: LineBreakParams
     /// Optional hyphenation function
@@ -101,12 +102,13 @@ type LayoutContext = {
 
 module LayoutContext =
     let create (shaper: IShaper) (doc: Document) : LayoutContext =
-        let geometry = doc.PageTemplate.Geometry
+        let geometry = (Document.firstPageTemplate doc).Geometry
         let contentWidth = PageSize.contentWidth geometry
         {
             Shaper = shaper
             Stylesheet = doc.Stylesheet
             Policy = LayoutPolicy.defaults
+            Geometry = geometry
             ContentWidth = contentWidth
             LineBreakParams = { LineBreakParams.defaults with LineWidth = contentWidth }
             Hyphenate = None
@@ -116,6 +118,9 @@ module LayoutContext =
 
     let withWidth width ctx =
         { ctx with ContentWidth = width; LineBreakParams = { ctx.LineBreakParams with LineWidth = width } }
+
+    let withGeometry (geometry: PageGeometry) (ctx: LayoutContext) =
+        { ctx with Geometry = geometry } |> withWidth (PageSize.contentWidth geometry)
 
     let withHyphenation hyphenate ctx =
         { ctx with Hyphenate = Some hyphenate }
@@ -134,6 +139,33 @@ module LayoutContext =
 
 /// Layout functions
 module Layout =
+    let rec private materializeElementForPage pageNum totalPages element =
+        let materializeSpan = function
+            | TextSpan.PageNumber (_, style) -> TextSpan.Span (style, string pageNum)
+            | TextSpan.PageCount (_, style) -> TextSpan.Span (style, string totalPages)
+            | span -> span
+        let materialize = List.map (materializeElementForPage pageNum totalPages)
+        match element with
+        | RichParagraph (spans, style) -> RichParagraph (spans |> List.map materializeSpan, style)
+        | SetRunningContent (target, distance, content) -> SetRunningContent (target, distance, materialize content)
+        | PositionedBlock positioned -> PositionedBlock { positioned with Content = materialize positioned.Content }
+        | PlacedBlock (x, y, width, height, content) -> PlacedBlock (x, y, width, height, materialize content)
+        | PageFootnote content -> PageFootnote (materialize content)
+        | element -> element
+
+    let private keepTogetherItems width items =
+        if List.isEmpty items then []
+        else
+            let height = items |> List.sumBy VItem.height
+            [VItemBox (Box.VBox (items, width, height, 0.0<pt>))]
+
+    let private blankParagraphItems (ctx: LayoutContext) (style: ParagraphStyle) =
+        let lineHeight = style.Text.Leading |> Option.defaultValue (style.Text.FontSize * 1.2)
+        let line = Box.HBox ([], ctx.ContentWidth - style.LeftIndent - style.RightIndent, lineHeight, 0.0<pt>)
+        let before = if style.SpaceBefore > 0.0<pt> then [VItemGlue (Glue.fixedWidth style.SpaceBefore)] else []
+        let after = if style.SpaceAfter > 0.0<pt> then [VItemGlue (Glue.fixedWidth style.SpaceAfter)] else []
+        before @ [VItemBox line] @ after
+
     /// Convert Document.SpanStyle to Boxes.InlineStyle
     let private toInlineStyle (spanStyle: SpanStyle) : InlineStyle =
         let decoration =
@@ -157,8 +189,49 @@ module Layout =
             Baseline = baseline
         }
 
+    let private styledTextToHItems (shaper: IShaper) fontName fontSize (hyphenate: TextToItems.HyphenationFn option) inlineStyle (text: string) : HItem list =
+        let styledTextBox value =
+            let run = shaper.Shape value fontName fontSize
+            HItemBox (Box.styledText inlineStyle run)
+
+        let wordToHItems word =
+            match hyphenate with
+            | None -> [styledTextBox word]
+            | Some h ->
+                let breakPoints = h word
+                if breakPoints.IsEmpty then [styledTextBox word]
+                else
+                    let mutable items = []
+                    let mutable lastPos = 0
+                    for breakPos in breakPoints do
+                        let fragment = word.Substring(lastPos, breakPos - lastPos)
+                        if fragment.Length > 0 then items <- styledTextBox fragment :: items
+                        items <- HItemDiscretionary (Some (Box.styledText inlineStyle (shaper.Shape "-" fontName fontSize)), None, None) :: items
+                        lastPos <- breakPos
+                    let finalFragment = word.Substring(lastPos)
+                    if finalFragment.Length > 0 then items <- styledTextBox finalFragment :: items
+                    List.rev items
+
+        let metrics = shaper.GetMetrics fontName fontSize
+        let space = Build.spaceGlue metrics
+        let words = text.Split([|' '; '\t'|], System.StringSplitOptions.RemoveEmptyEntries)
+        if words.Length = 0 then
+            if text.Length > 0 then [HItemGlue space] else []
+        else
+            let startsWithSpace = text.Length > 0 && System.Char.IsWhiteSpace(text.[0])
+            let endsWithSpace = text.Length > 0 && System.Char.IsWhiteSpace(text.[text.Length - 1])
+            let wordItems =
+                words
+                |> Array.toList
+                |> List.mapi (fun i word ->
+                    let items = wordToHItems word
+                    if i = 0 then items else [HItemGlue space; HItemPenalty Penalty.zero] @ items)
+                |> List.concat
+            let withLeading = if startsWithSpace then HItemGlue space :: wordItems else wordItems
+            if endsWithSpace then withLeading @ [HItemGlue space] else withLeading
+
     /// Convert a text span to HItems with appropriate font
-    let private spanToHItems (shaper: IShaper) (baseFont: string) (fontSize: float<pt>) (hyphenate: TextToItems.HyphenationFn option) (span: TextSpan) : HItem list =
+    let rec private spanToHItems (shaper: IShaper) (baseFont: string) (fontSize: float<pt>) (hyphenate: TextToItems.HyphenationFn option) (span: TextSpan) : HItem list =
         match span with
         | TextSpan.Plain s ->
             if System.String.IsNullOrWhiteSpace s then []
@@ -223,31 +296,17 @@ module Layout =
                 let effectiveFontSize =
                     baseFontSize
 
-                // Check for leading/trailing whitespace
-                let startsWithSpace = s.Length > 0 && System.Char.IsWhiteSpace(s.[0])
-                let endsWithSpace = s.Length > 0 && System.Char.IsWhiteSpace(s.[s.Length - 1])
+                styledTextToHItems shaper fontName effectiveFontSize hyphenate (toInlineStyle spanStyle) s
 
-                // Trim spaces from the text to be shaped (they'll become glue)
-                let trimmedText = s.Trim()
+        | TextSpan.InlineImage (name, width, height) ->
+            [HItemBox (Box.image name width height)]
 
-                if trimmedText.Length = 0 then
-                    // Text was all whitespace
-                    let metrics = shaper.GetMetrics baseFont fontSize
-                    [HItemGlue (Build.spaceGlue metrics)]
-                else
-                    // Shape the trimmed text
-                    let run = shaper.Shape trimmedText fontName effectiveFontSize
+        | TextSpan.InlineCroppedImage (name, crop, width, height) ->
+            [HItemBox (Box.croppedImage name crop width height)]
 
-                    // Convert to InlineStyle and create styled box
-                    let inlineStyle = toInlineStyle spanStyle
-                    let styledBox = HItemBox (Box.styledText inlineStyle run)
-
-                    // Add leading/trailing space glue as needed
-                    let metrics = shaper.GetMetrics fontName baseFontSize
-                    let space = Build.spaceGlue metrics
-                    let withLeading = if startsWithSpace then [HItemGlue space; styledBox] else [styledBox]
-                    let withTrailing = if endsWithSpace then withLeading @ [HItemGlue space] else withLeading
-                    withTrailing
+        | TextSpan.PageNumber (fallback, spanStyle)
+        | TextSpan.PageCount (fallback, spanStyle) ->
+            spanToHItems shaper baseFont fontSize hyphenate (TextSpan.Span (spanStyle, fallback))
 
     /// Get text content from a span
     let private spanText (span: TextSpan) : string =
@@ -258,6 +317,10 @@ module Layout =
         | TextSpan.BoldItalic s -> s
         | TextSpan.Styled (_, s) -> s
         | TextSpan.Span (_, s) -> s
+        | TextSpan.InlineImage _ -> ""
+        | TextSpan.InlineCroppedImage _ -> ""
+        | TextSpan.PageNumber (fallback, _) -> fallback
+        | TextSpan.PageCount (fallback, _) -> fallback
 
     /// Check if a span has baseline shift (super/subscript)
     let private hasBaselineShift (span: TextSpan) : bool =
@@ -302,7 +365,7 @@ module Layout =
         |> List.concat
 
     let layoutParagraph (ctx: LayoutContext) (style: ParagraphStyle) (text: string) : VItem list =
-        if System.String.IsNullOrWhiteSpace text then []
+        if System.String.IsNullOrWhiteSpace text then blankParagraphItems ctx style
         else
             let textStyle = style.Text
             let effectiveWidth = ctx.ContentWidth - style.LeftIndent - style.RightIndent
@@ -344,6 +407,13 @@ module Layout =
 
             for box in lineBoxes do
                 let box =
+                    match style.Text.Leading with
+                    | Some leading when Box.totalHeight box < leading ->
+                        match box with
+                        | Box.HBox (items, w, h, d) -> Box.HBox (items, w, h + (leading - Box.totalHeight box), d)
+                        | other -> other
+                    | _ -> box
+                let box =
                     match style.BackgroundColor with
                     | Some color -> Box.cell (Some color) None None None None 0.0<pt> 0.0<pt> box
                     | None -> box
@@ -352,14 +422,13 @@ module Layout =
             if style.SpaceAfter > 0.0<pt> then
                 result <- VItemGlue (Glue.fixedWidth style.SpaceAfter) :: result
 
-            if style.KeepWithNext then
-                result <- VItemPenalty Penalty.infinity :: result
-
-            List.rev result
+            let items = List.rev result
+            let items = if style.KeepTogether then keepTogetherItems ctx.ContentWidth items else items
+            if style.KeepWithNext then items @ [VItemPenalty Penalty.infinity] else items
 
     /// Layout a rich text paragraph (with bold, italic, etc.)
     let layoutRichParagraph (ctx: LayoutContext) (style: ParagraphStyle) (spans: RichText) : VItem list =
-        if spans.IsEmpty then []
+        if spans.IsEmpty then blankParagraphItems ctx style
         else
             let textStyle = style.Text
             let effectiveWidth = ctx.ContentWidth - style.LeftIndent - style.RightIndent
@@ -396,6 +465,13 @@ module Layout =
 
             for box in lineBoxes do
                 let box =
+                    match style.Text.Leading with
+                    | Some leading when Box.totalHeight box < leading ->
+                        match box with
+                        | Box.HBox (items, w, h, d) -> Box.HBox (items, w, h + (leading - Box.totalHeight box), d)
+                        | other -> other
+                    | _ -> box
+                let box =
                     match style.BackgroundColor with
                     | Some color -> Box.cell (Some color) None None None None 0.0<pt> 0.0<pt> box
                     | None -> box
@@ -404,10 +480,9 @@ module Layout =
             if style.SpaceAfter > 0.0<pt> then
                 result <- VItemGlue (Glue.fixedWidth style.SpaceAfter) :: result
 
-            if style.KeepWithNext then
-                result <- VItemPenalty Penalty.infinity :: result
-
-            List.rev result
+            let items = List.rev result
+            let items = if style.KeepTogether then keepTogetherItems ctx.ContentWidth items else items
+            if style.KeepWithNext then items @ [VItemPenalty Penalty.infinity] else items
 
     let layoutHeading (ctx: LayoutContext) (level: int) (text: string) : VItem list =
         let style =
@@ -606,10 +681,11 @@ module Layout =
                             for column in startCol .. startCol + colSpan - 1 do
                                 newSpans <- newSpans |> Map.add column (rowSpan - 1))
 
-                    let rowHeight =
+                    let contentHeight =
                         placements
                         |> List.map (fun placement -> Box.height placement.Box / float placement.RowSpan)
                         |> List.fold max 0.0<pt>
+                    let rowHeight = max (row.MinHeight |> Option.defaultValue 0.0<pt>) contentHeight
 
                     plans <- plans @ [{ Placements = placements; Height = rowHeight }]
 
@@ -843,17 +919,51 @@ module Layout =
             if List.isEmpty content then
                 [VItemSetRunningContent (target, None, distance)]
             else
-                let contentItems = content |> List.collect (layoutElement ctx)
+                let build pageNum totalPages =
+                    let contentItems = content |> List.map (materializeElementForPage pageNum totalPages) |> List.collect (layoutElement ctx)
+                    let contentHeight = contentItems |> List.sumBy VItem.height
+                    Box.VBox (contentItems, ctx.ContentWidth, contentHeight, 0.0<pt>)
+                let contentItems = content |> List.map (materializeElementForPage 1 1) |> List.collect (layoutElement ctx)
                 let contentHeight = contentItems |> List.sumBy VItem.height
-                let contentBox = Box.VBox (contentItems, ctx.ContentWidth, contentHeight, 0.0<pt>)
-                [VItemSetRunningContent (target, Some contentBox, distance)]
+                [VItemSetRunningContentDynamic (target, contentHeight, build, distance)]
+
+        | PositionedBlock positioned ->
+            let x =
+                match positioned.Reference with
+                | Page -> positioned.OffsetX
+                | ContentBox -> ctx.Geometry.MarginLeft + positioned.OffsetX
+            let top =
+                match positioned.Reference with
+                | Page -> positioned.OffsetY
+                | ContentBox -> ctx.Geometry.MarginTop + positioned.OffsetY
+            let y = ctx.Geometry.Height - top - positioned.Height
+            let placedCtx = LayoutContext.withWidth positioned.Width ctx
+            let contentItems = positioned.Content |> List.collect (layoutElement placedCtx)
+            let contentHeight = contentItems |> List.sumBy VItem.height
+            let contentBox = Box.VBox (contentItems, positioned.Width, min positioned.Height contentHeight, 0.0<pt>)
+            let placed = VItemPlaced (contentBox, x, y, positioned.ZIndex)
+            match positioned.Flow with
+            | Overlay
+            | BehindFlow -> [placed]
+            | ExcludeFlow (_, margin) ->
+                let reserve = margin.Top + positioned.Height + margin.Bottom
+                if reserve > 0.0<pt> then [placed; VItemGlue (Glue.fixedWidth reserve)] else [placed]
 
         | PlacedBlock (x, y, width, height, content) ->
             let placedCtx = LayoutContext.withWidth width ctx
             let contentItems = content |> List.collect (layoutElement placedCtx)
             let contentHeight = contentItems |> List.sumBy VItem.height
             let contentBox = Box.VBox (contentItems, width, min height contentHeight, 0.0<pt>)
-            [VItemPlaced (contentBox, x, y)]
+            [VItemPlaced (contentBox, x, y, None)]
+
+        | PageFootnote content ->
+            let contentItems = content |> List.collect (layoutElement ctx)
+            let contentHeight = contentItems |> List.sumBy VItem.height
+            let contentBox = Box.VBox (contentItems, ctx.ContentWidth, contentHeight, 0.0<pt>)
+            [VItemPageFootnote contentBox]
+
+        | DrawingBlock _ ->
+            invalidOp "Typeset document drawing blocks are not supported by the flow renderer yet"
 
     /// Layout text that wraps around a box
     and layoutWrap (ctx: LayoutContext) (boxElement: Element) (side: WrapSide) (content: Element list) : VItem list =
@@ -1251,18 +1361,58 @@ module Layout =
         let rowBox = Box.HBox (hItems, ctx.ContentWidth, maxHeight, 0.0<pt>)
         [VItemBox rowBox]
 
+    let private geometryItem (geometry: PageGeometry) =
+        VItemSetPageGeometry (geometry.Width, geometry.Height, geometry.MarginTop, geometry.MarginBottom, geometry.MarginLeft, geometry.MarginRight)
+
+    let private runningContentItems ctx (content: RunningContentDefinition list) =
+        content
+        |> List.collect (fun item -> layoutElement ctx (SetRunningContent (item.Target, item.Distance, item.Content)))
+
+    let layoutSectionedDocumentWithContext doc (ctx: LayoutContext) : VItem list =
+        match Document.effectiveSections doc with
+        | [] -> []
+        | first :: rest ->
+            let mutable previousTemplate = first.PageTemplate
+            let firstCtx = LayoutContext.withGeometry first.PageTemplate.Geometry ctx
+            let mutable items = first.Elements |> List.collect (layoutElement firstCtx)
+            for section in rest do
+                let sectionCtx = LayoutContext.withGeometry section.PageTemplate.Geometry ctx
+                let controls =
+                    [VItemPenalty { Value = -infinity; Flagged = false }]
+                    @ (if previousTemplate.Geometry <> section.PageTemplate.Geometry then [geometryItem section.PageTemplate.Geometry] else [])
+                    @ (section.PageNumberStart |> Option.map VItemResetPageNumber |> Option.toList)
+                    @ runningContentItems sectionCtx section.InitialRunningContent
+                items <- items @ controls @ (section.Elements |> List.collect (layoutElement sectionCtx))
+                previousTemplate <- section.PageTemplate
+            items
+
+    let layoutSectionedDocument doc layoutOne : VItem list =
+        match Document.effectiveSections doc with
+        | [] -> []
+        | first :: rest ->
+            let mutable previousTemplate = first.PageTemplate
+            let mutable items = first.Elements |> List.collect layoutOne
+            for section in rest do
+                let controls =
+                    [VItemPenalty { Value = -infinity; Flagged = false }]
+                    @ (if previousTemplate.Geometry <> section.PageTemplate.Geometry then [geometryItem section.PageTemplate.Geometry] else [])
+                    @ (section.PageNumberStart |> Option.map VItemResetPageNumber |> Option.toList)
+                items <- items @ controls @ (section.Elements |> List.collect layoutOne)
+                previousTemplate <- section.PageTemplate
+            items
+
     let layoutDocument (shaper: IShaper) (doc: Document) : VItem list =
         let ctx = LayoutContext.create shaper doc
-        doc.Elements |> List.collect (layoutElement ctx)
+        layoutSectionedDocumentWithContext doc ctx
 
     let layoutDocumentWithPolicy (policy: LayoutPolicy) (shaper: IShaper) (doc: Document) : VItem list =
         let ctx =
             LayoutContext.create shaper doc
             |> LayoutContext.withPolicy policy
-        doc.Elements |> List.collect (layoutElement ctx)
+        layoutSectionedDocumentWithContext doc ctx
 
     let layoutDocumentWithHyphenation (shaper: IShaper) (hyphenate: TextToItems.HyphenationFn) (doc: Document) : VItem list =
         let ctx =
             LayoutContext.create shaper doc
             |> LayoutContext.withHyphenation hyphenate
-        doc.Elements |> List.collect (layoutElement ctx)
+        layoutSectionedDocumentWithContext doc ctx

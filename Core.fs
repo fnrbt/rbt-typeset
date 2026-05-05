@@ -94,6 +94,7 @@ module InlineStyle =
 type Inline =
     | Text of text: string * style: InlineStyle
     | Image of name: string * width: float<pt> * height: float<pt>
+    | CroppedImage of name: string * crop: ImageCrop * width: float<pt> * height: float<pt>
     | Rule of width: float<pt> * thickness: float<pt>
     | FixedSpace of width: float<pt>
 
@@ -203,6 +204,7 @@ module Layout =
         match fragment with
         | Text (text, style) -> textToHItems ctx style text
         | Image (name, width, height) -> [HItemBox (Box.image name width height)]
+        | CroppedImage (name, crop, width, height) -> [HItemBox (Box.croppedImage name crop width height)]
         | Rule (width, thickness) -> [HItemBox (Box.hrule width thickness)]
         | FixedSpace width -> [HItemGlue (Glue.fixedWidth width)]
 
@@ -322,6 +324,7 @@ module Render =
             | Typeset.Boxes.StyledText (run, style) -> renderStyledText run style x y
             | Typeset.Boxes.Rule -> [Draw.fillRect Colors.black x y width height]
             | Typeset.Boxes.Image name -> [Draw.image name x y width height]
+            | Typeset.Boxes.CroppedImage (name, crop) -> [Draw.croppedImage name crop x y width height]
 
         | Box.HBox (items, _, _, _) ->
             let mutable currentX = x
@@ -355,8 +358,11 @@ module Render =
                 | VItemFloat _
                 | VItemResetPageNumber _
                 | VItemSetPageFormat _
+                | VItemSetPageGeometry _
                 | VItemSetRunningContent _
-                | VItemPlaced _ -> ()
+                | VItemSetRunningContentDynamic _
+                | VItemPlaced _
+                | VItemPageFootnote _ -> ()
             commands
 
         | Box.Kern _ -> []

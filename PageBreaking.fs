@@ -187,6 +187,7 @@ module RunningContent =
 type Page = {
     Content: PositionedBox list
     PageNumber: int
+    SectionPageNumber: int
     PageFormat: Boxes.PageNumberFormat
     Template: PageTemplate
 }
@@ -222,6 +223,10 @@ module PageBreaker =
         AnchorY: float<pt>
     }
 
+    type private PageFootnoteAnchor = {
+        Content: Box
+    }
+
     let breakPages (params': PageBreakParams) (items: VItem list) : Page list =
         let template = params'.Template
         let geometry = template.Geometry
@@ -234,11 +239,13 @@ module PageBreaker =
         let mutable pages : Page list = []
         let mutable currentPageItems : VItem list = []
         let mutable currentMarginNotes : MarginNoteAnchor list = []
+        let mutable currentPageFootnotes : PageFootnoteAnchor list = []
         let mutable currentTopFloats : Box list = []
         let mutable currentBottomFloats : Box list = []
         let mutable currentPlaced : PositionedBox list = []
         let mutable currentHeight = 0.0<pt>
         let mutable pageNum = 1
+        let mutable sectionPageNum = 1
         let mutable currentTemplate = template
         // Track table headers for repetition across page breaks
         let mutable pendingTableHeaders : Box list = []
@@ -246,19 +253,23 @@ module PageBreaker =
         // Track page number reset/format for next page
         let mutable pendingPageNumReset : int option = None
         let mutable currentPageFormat = Boxes.Arabic
+        let mutable pendingExplicitBlankPage = false
 
         // Calculate height taken by floats
         let floatHeight (floats: Box list) =
             floats |> List.sumBy Box.totalHeight
 
+        let pageFootnoteHeight () =
+            currentPageFootnotes |> List.sumBy (fun note -> Box.totalHeight note.Content)
+
         // Effective target height considering floats
         let effectiveTargetHeight () =
-            baseTargetHeight - floatHeight currentTopFloats - floatHeight currentBottomFloats
+            baseTargetHeight - floatHeight currentTopFloats - floatHeight currentBottomFloats - pageFootnoteHeight ()
 
-        let finishPage () =
+        let finishPage forceBlank =
             let hasBoxContent =
                 currentPageItems |> List.exists (function VItemBox _ | VItemTableRow _ -> true | _ -> false)
-            if hasBoxContent || not currentMarginNotes.IsEmpty || not currentTopFloats.IsEmpty || not currentBottomFloats.IsEmpty || not currentPlaced.IsEmpty then
+            if forceBlank || hasBoxContent || not currentMarginNotes.IsEmpty || not currentPageFootnotes.IsEmpty || not currentTopFloats.IsEmpty || not currentBottomFloats.IsEmpty || not currentPlaced.IsEmpty then
                 let contentStartY = geometry.Height - geometry.MarginTop
                 let topFloatHeight = floatHeight currentTopFloats
                 let bottomFloatHeight = floatHeight currentBottomFloats
@@ -270,7 +281,7 @@ module PageBreaker =
                     |> List.rev
                     |> List.collect (fun box ->
                         y <- y - Box.height box
-                        let result = [{ Box = box; X = geometry.MarginLeft; Y = y }]
+                        let result = [{ Box = box; X = geometry.MarginLeft; Y = y; ZIndex = None }]
                         y <- y - Box.depth box
                         result)
 
@@ -282,12 +293,12 @@ module PageBreaker =
                         match item with
                         | VItemBox b ->
                             y <- y - Box.height b
-                            let result = [{ Box = b; X = geometry.MarginLeft; Y = y }]
+                            let result = [{ Box = b; X = geometry.MarginLeft; Y = y; ZIndex = None }]
                             y <- y - Box.depth b
                             result
                         | VItemTableRow (row, _, _) ->
                             y <- y - Box.height row
-                            let result = [{ Box = row; X = geometry.MarginLeft; Y = y }]
+                            let result = [{ Box = row; X = geometry.MarginLeft; Y = y; ZIndex = None }]
                             y <- y - Box.depth row
                             result
                         | VItemGlue g ->
@@ -295,10 +306,13 @@ module PageBreaker =
                             []
                         | VItemPenalty _ -> []
                         | VItemMarginNote _ -> []  // Margin notes handled separately
+                        | VItemPageFootnote _ -> []  // Page footnotes handled separately
                         | VItemFloat _ -> []  // Floats handled separately
                         | VItemResetPageNumber _ -> []  // Control items don't produce boxes
-                        | VItemSetPageFormat _ -> []
-                        | VItemSetRunningContent _ -> []
+                        | VItemSetPageFormat _
+                        | VItemSetPageGeometry _ -> []
+                        | VItemSetRunningContent _
+                        | VItemSetRunningContentDynamic _ -> []
                         | VItemPlaced _ -> [])
 
                 // Position bottom floats at the very bottom
@@ -310,8 +324,17 @@ module PageBreaker =
                     |> List.collect (fun box ->
                         by <- by - Box.depth box
                         by <- by - Box.height box
-                        let result = [{ Box = box; X = geometry.MarginLeft; Y = by }]
+                        let result = [{ Box = box; X = geometry.MarginLeft; Y = by; ZIndex = None }]
                         result)
+
+                let mutable fy = geometry.MarginBottom + bottomFloatHeight + pageFootnoteHeight ()
+                let pageFootnoteBoxes =
+                    currentPageFootnotes
+                    |> List.rev
+                    |> List.collect (fun note ->
+                        fy <- fy - Box.depth note.Content
+                        fy <- fy - Box.height note.Content
+                        [{ Box = note.Content; X = geometry.MarginLeft; Y = fy; ZIndex = None }])
 
                 // Position margin notes
                 // Sort by anchor Y (top to bottom) and handle overlapping
@@ -334,14 +357,18 @@ module PageBreaker =
                         let targetY = note.AnchorY
                         let actualY = min targetY (lastBottom - noteHeight - 4.0<pt>)  // 4pt gap between notes
                         lastBottom <- actualY
-                        { Box = note.Content; X = xPos; Y = actualY })
+                        { Box = note.Content; X = xPos; Y = actualY; ZIndex = None })
 
                 let leftNoteBoxes = positionNotes sortedLeftNotes 6.0<pt>  // 6pt from left edge
                 let rightNoteBoxes = positionNotes sortedRightNotes (geometry.Width - geometry.MarginRight + 6.0<pt>)
 
-                let allContent = topFloatBoxes @ positioned @ bottomFloatBoxes @ leftNoteBoxes @ rightNoteBoxes @ List.rev currentPlaced
+                let allContent =
+                    topFloatBoxes @ positioned @ bottomFloatBoxes @ pageFootnoteBoxes @ leftNoteBoxes @ rightNoteBoxes @ List.rev currentPlaced
+                    |> List.mapi (fun index box -> index, box)
+                    |> List.sortBy (fun (index, box) -> box.ZIndex |> Option.defaultValue 0, index)
+                    |> List.map snd
 
-                pages <- { Content = allContent; PageNumber = pageNum; PageFormat = currentPageFormat; Template = currentTemplate } :: pages
+                pages <- { Content = allContent; PageNumber = pageNum; SectionPageNumber = sectionPageNum; PageFormat = currentPageFormat; Template = currentTemplate } :: pages
                 // Apply pending page number reset, or increment
                 match pendingPageNumReset with
                 | Some newNum ->
@@ -349,8 +376,10 @@ module PageBreaker =
                     pendingPageNumReset <- None
                 | None ->
                     pageNum <- pageNum + 1
+                sectionPageNum <- sectionPageNum + 1
                 currentPageItems <- []
                 currentMarginNotes <- []
+                currentPageFootnotes <- []
                 currentTopFloats <- []
                 currentBottomFloats <- []
                 currentPlaced <- []
@@ -372,7 +401,8 @@ module PageBreaker =
                 | _ ->
                     pendingTableHeaders <- []
                 lastItemWasTableRow <- false
-                finishPage ()
+                finishPage false
+                pendingExplicitBlankPage <- true
             else
                 if currentHeight + itemHeight > effectiveTargetHeight () && not currentPageItems.IsEmpty && not (match item with VItemTableRow _ -> true | _ -> false) then
                     // Check if we're in a table when finishing the page
@@ -382,7 +412,7 @@ module PageBreaker =
                     | _ ->
                         pendingTableHeaders <- []
                     lastItemWasTableRow <- false
-                    finishPage ()
+                    finishPage false
 
                 match item with
                 | VItemPenalty _ -> ()
@@ -390,6 +420,8 @@ module PageBreaker =
                     // Record the margin note with current Y position as anchor
                     let anchorY = (geometry.Height - geometry.MarginTop) - currentHeight
                     currentMarginNotes <- { Content = content; Side = side; AnchorY = anchorY } :: currentMarginNotes
+                | VItemPageFootnote content ->
+                    currentPageFootnotes <- { Content = content } :: currentPageFootnotes
                 | VItemFloat (content, position) ->
                     // Add float to appropriate list
                     match position with
@@ -407,7 +439,7 @@ module PageBreaker =
                     if currentHeight + requiredHeight > effectiveTargetHeight () && not currentPageItems.IsEmpty then
                         pendingTableHeaders <- headers
                         lastItemWasTableRow <- false
-                        finishPage ()
+                        finishPage false
 
                     let headersForPage = headersToInsert ()
                     for headerBox in headersForPage do
@@ -419,12 +451,21 @@ module PageBreaker =
                     currentPageItems <- item :: currentPageItems
                     currentHeight <- currentHeight + itemHeight
                     lastItemWasTableRow <- true
+                    pendingExplicitBlankPage <- false
                 | VItemResetPageNumber newNumber ->
-                    // Set pending reset (takes effect on next page)
-                    pendingPageNumReset <- Some newNumber
+                    // If a reset follows an explicit page break, it applies to the page about to start.
+                    if currentPageItems.IsEmpty && currentPlaced.IsEmpty && currentMarginNotes.IsEmpty && currentPageFootnotes.IsEmpty && currentTopFloats.IsEmpty && currentBottomFloats.IsEmpty then
+                        pageNum <- newNumber
+                        pendingPageNumReset <- None
+                    else
+                        pendingPageNumReset <- Some newNumber
                 | VItemSetPageFormat format ->
                     // Set page format (takes effect immediately for future pages)
                     currentPageFormat <- format
+                | VItemSetPageGeometry (width, height, marginTop, marginBottom, marginLeft, marginRight) ->
+                    currentTemplate <- { currentTemplate with Geometry = { Width = width; Height = height; MarginTop = marginTop; MarginBottom = marginBottom; MarginLeft = marginLeft; MarginRight = marginRight } }
+                    if currentPageItems.IsEmpty && currentPlaced.IsEmpty && currentMarginNotes.IsEmpty && currentPageFootnotes.IsEmpty && currentTopFloats.IsEmpty && currentBottomFloats.IsEmpty then
+                        sectionPageNum <- 1
                 | VItemSetRunningContent (target, content, distance) ->
                     let running =
                         content
@@ -441,8 +482,23 @@ module PageBreaker =
                         | RunningFirstPageFooter -> { currentTemplate with FirstPageFooter = running }
                         | RunningEvenPageHeader -> { currentTemplate with EvenPageHeader = running }
                         | RunningEvenPageFooter -> { currentTemplate with EvenPageFooter = running }
-                | VItemPlaced (content, x, y) ->
-                    currentPlaced <- { Box = content; X = x; Y = y } :: currentPlaced
+                    if currentPageItems.IsEmpty && currentPlaced.IsEmpty && currentMarginNotes.IsEmpty && currentPageFootnotes.IsEmpty && currentTopFloats.IsEmpty && currentBottomFloats.IsEmpty then
+                        sectionPageNum <- 1
+                | VItemSetRunningContentDynamic (target, height, build, distance) ->
+                    let running = Some { Height = height; Distance = distance; Build = build }
+                    currentTemplate <-
+                        match target with
+                        | RunningHeader -> { currentTemplate with Header = running }
+                        | RunningFooter -> { currentTemplate with Footer = running }
+                        | RunningFirstPageHeader -> { currentTemplate with FirstPageHeader = running }
+                        | RunningFirstPageFooter -> { currentTemplate with FirstPageFooter = running }
+                        | RunningEvenPageHeader -> { currentTemplate with EvenPageHeader = running }
+                        | RunningEvenPageFooter -> { currentTemplate with EvenPageFooter = running }
+                    if currentPageItems.IsEmpty && currentPlaced.IsEmpty && currentMarginNotes.IsEmpty && currentPageFootnotes.IsEmpty && currentTopFloats.IsEmpty && currentBottomFloats.IsEmpty then
+                        sectionPageNum <- 1
+                | VItemPlaced (content, x, y, zIndex) ->
+                    currentPlaced <- { Box = content; X = x; Y = y; ZIndex = zIndex } :: currentPlaced
+                    pendingExplicitBlankPage <- false
                 | _ ->
                     // Not a table row - clear pending headers
                     if not (List.isEmpty pendingTableHeaders) then
@@ -450,6 +506,7 @@ module PageBreaker =
                     currentPageItems <- item :: currentPageItems
                     currentHeight <- currentHeight + itemHeight
                     lastItemWasTableRow <- false
+                    if itemHeight > 0.0<pt> then pendingExplicitBlankPage <- false
 
-        finishPage ()
+        finishPage pendingExplicitBlankPage
         List.rev pages

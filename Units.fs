@@ -1,6 +1,9 @@
 /// Measurement units and dimension types for typesetting
 namespace Typeset
 
+open System.IO
+open System.IO.Compression
+
 /// Points - 1/72 inch, the standard PDF unit
 [<Measure>] type pt
 
@@ -121,9 +124,41 @@ type ImageInfo = {
 and ImageFormat =
     | Jpeg
     | Png
+    | RgbFlate
+
+/// Source crop rectangle as fractions of the image size.
+type ImageCrop = {
+    Left: float
+    Top: float
+    Right: float
+    Bottom: float
+}
+
+module ImageCrop =
+    let none = { Left = 0.0; Top = 0.0; Right = 0.0; Bottom = 0.0 }
+
+    let create left top right bottom = {
+        Left = max 0.0 (min 0.999 left)
+        Top = max 0.0 (min 0.999 top)
+        Right = max 0.0 (min 0.999 right)
+        Bottom = max 0.0 (min 0.999 bottom)
+    }
+
+    let isEmpty crop =
+        crop.Left = 0.0 && crop.Top = 0.0 && crop.Right = 0.0 && crop.Bottom = 0.0
 
 /// Image parsing and utilities
 module ImageInfo =
+    let private compressRgb (rgb: byte[]) =
+        use output = new MemoryStream()
+        use zlib = new ZLibStream(output, CompressionLevel.Optimal, true)
+        zlib.Write(rgb, 0, rgb.Length)
+        zlib.Close()
+        output.ToArray()
+
+    let private readLeUInt16 (data: byte[]) offset =
+        int data.[offset] ||| (int data.[offset + 1] <<< 8)
+
     /// Parse JPEG dimensions from header
     let private parseJpegDimensions (data: byte[]) : (int * int) option =
         if data.Length < 2 || data.[0] <> 0xFFuy || data.[1] <> 0xD8uy then
@@ -171,6 +206,159 @@ module ImageInfo =
             let height = (int data.[20] <<< 24) ||| (int data.[21] <<< 16) ||| (int data.[22] <<< 8) ||| int data.[23]
             Some (width, height)
 
+    let private readGifSubBlocks (data: byte[]) offset =
+        let bytes = ResizeArray<byte>()
+        let mutable pos = offset
+        let mutable doneReading = false
+        while not doneReading && pos < data.Length do
+            let size = int data.[pos]
+            pos <- pos + 1
+            if size = 0 then doneReading <- true
+            elif pos + size <= data.Length then
+                bytes.AddRange(data.[pos .. pos + size - 1])
+                pos <- pos + size
+            else
+                doneReading <- true
+        bytes.ToArray(), pos
+
+    let private gifColorTable (data: byte[]) offset count =
+        if offset + count * 3 > data.Length then None
+        else
+            Some [|
+                for i in 0 .. count - 1 do
+                    let pos = offset + i * 3
+                    yield data.[pos], data.[pos + 1], data.[pos + 2]
+            |]
+
+    let private decodeGifLzw minCodeSize expectedPixels (data: byte[]) =
+        let clearCode = 1 <<< minCodeSize
+        let endCode = clearCode + 1
+
+        let resetDictionary () =
+            let dict = ResizeArray<byte[]>()
+            for i in 0 .. clearCode - 1 do dict.Add([| byte i |])
+            dict.Add([||])
+            dict.Add([||])
+            dict
+
+        let mutable dict = resetDictionary ()
+        let mutable codeSize = minCodeSize + 1
+        let mutable bitPos = 0
+        let mutable previous: byte[] option = None
+        let output = ResizeArray<byte>()
+
+        let readCode size =
+            if bitPos + size > data.Length * 8 then None
+            else
+                let mutable value = 0
+                for bit in 0 .. size - 1 do
+                    let absoluteBit = bitPos + bit
+                    let byteValue = int data.[absoluteBit / 8]
+                    let bitValue = (byteValue >>> (absoluteBit % 8)) &&& 1
+                    value <- value ||| (bitValue <<< bit)
+                bitPos <- bitPos + size
+                Some value
+
+        let reset () =
+            dict <- resetDictionary ()
+            codeSize <- minCodeSize + 1
+            previous <- None
+
+        let mutable finished = false
+        while not finished && output.Count < expectedPixels do
+            match readCode codeSize with
+            | None -> finished <- true
+            | Some code when code = clearCode -> reset ()
+            | Some code when code = endCode -> finished <- true
+            | Some code ->
+                let entry =
+                    if code < dict.Count && dict.[code].Length > 0 then Some dict.[code]
+                    else
+                        previous
+                        |> Option.bind (fun prev ->
+                            if code = dict.Count then Some (Array.append prev [| prev.[0] |]) else None)
+                match entry with
+                | None -> finished <- true
+                | Some bytes ->
+                    output.AddRange(bytes)
+                    match previous with
+                    | Some prev when dict.Count < 4096 ->
+                        dict.Add(Array.append prev [| bytes.[0] |])
+                        if dict.Count = (1 <<< codeSize) && codeSize < 12 then codeSize <- codeSize + 1
+                    | _ -> ()
+                    previous <- Some bytes
+
+        if output.Count < expectedPixels then None
+        else Some (output.ToArray().[0 .. expectedPixels - 1])
+
+    let private deinterlaceGif width height (indices: byte[]) =
+        let result = Array.zeroCreate indices.Length
+        let mutable srcRow = 0
+        let copyRows start step =
+            let mutable row = start
+            while row < height && srcRow < height do
+                System.Array.Copy(indices, srcRow * width, result, row * width, width)
+                srcRow <- srcRow + 1
+                row <- row + step
+        copyRows 0 8
+        copyRows 4 8
+        copyRows 2 4
+        copyRows 1 2
+        result
+
+    let private fromGif (data: byte[]) : ImageInfo option =
+        if data.Length < 13 || not (data.[0..2] = [| byte 'G'; byte 'I'; byte 'F' |]) then None
+        else
+            let globalPacked = int data.[10]
+            let hasGlobalTable = (globalPacked &&& 0x80) <> 0
+            let globalTableSize = if hasGlobalTable then 1 <<< ((globalPacked &&& 0x07) + 1) else 0
+            let globalTable = if hasGlobalTable then gifColorTable data 13 globalTableSize else None
+            let mutable pos = 13 + globalTableSize * 3
+            let mutable transparentIndex: int option = None
+            let mutable result: ImageInfo option = None
+
+            while result.IsNone && pos < data.Length do
+                match data.[pos] with
+                | 0x2Cuy when pos + 10 <= data.Length ->
+                    let width = readLeUInt16 data (pos + 5)
+                    let height = readLeUInt16 data (pos + 7)
+                    let packed = int data.[pos + 9]
+                    let hasLocalTable = (packed &&& 0x80) <> 0
+                    let interlaced = (packed &&& 0x40) <> 0
+                    let localTableSize = if hasLocalTable then 1 <<< ((packed &&& 0x07) + 1) else 0
+                    let colorTableOffset = pos + 10
+                    let colorTable =
+                        if hasLocalTable then gifColorTable data colorTableOffset localTableSize
+                        else globalTable
+                    let imageDataOffset = colorTableOffset + localTableSize * 3
+                    if imageDataOffset < data.Length then
+                        let minCodeSize = int data.[imageDataOffset]
+                        let compressed, _ = readGifSubBlocks data (imageDataOffset + 1)
+                        match colorTable, decodeGifLzw minCodeSize (width * height) compressed with
+                        | Some table, Some decoded ->
+                            let indices = if interlaced then deinterlaceGif width height decoded else decoded
+                            let rgb = Array.zeroCreate (width * height * 3)
+                            for i in 0 .. width * height - 1 do
+                                let index = int indices.[i]
+                                let r, g, b = if index < table.Length then table.[index] else (255uy, 255uy, 255uy)
+                                let r, g, b = if transparentIndex = Some index then (255uy, 255uy, 255uy) else (r, g, b)
+                                rgb.[i * 3] <- r
+                                rgb.[i * 3 + 1] <- g
+                                rgb.[i * 3 + 2] <- b
+                            result <- Some { Data = compressRgb rgb; PixelWidth = width; PixelHeight = height; Format = RgbFlate }
+                        | _ -> ()
+                    pos <- data.Length
+                | 0x21uy when pos + 1 < data.Length ->
+                    let label = data.[pos + 1]
+                    if label = 0xF9uy && pos + 7 < data.Length && data.[pos + 2] = 4uy then
+                        let packed = int data.[pos + 3]
+                        transparentIndex <- if (packed &&& 0x01) <> 0 then Some (int data.[pos + 6]) else None
+                    let _, next = readGifSubBlocks data (pos + 2)
+                    pos <- next
+                | 0x3Buy -> pos <- data.Length
+                | _ -> pos <- pos + 1
+            result
+
     /// Create ImageInfo from raw bytes, parsing dimensions
     let fromBytes (data: byte[]) : ImageInfo option =
         // Try JPEG first
@@ -180,7 +368,7 @@ module ImageInfo =
             // Try PNG
             match parsePngDimensions data with
             | Some (w, h) -> Some { Data = data; PixelWidth = w; PixelHeight = h; Format = Png }
-            | None -> None
+            | None -> fromGif data
 
     /// Get aspect ratio (width / height)
     let aspectRatio (img: ImageInfo) : float =
