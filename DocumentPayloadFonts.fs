@@ -1,4 +1,4 @@
-namespace Typeset.Wire
+namespace Rbt.Typeset.Wire
 
 open System
 open System.Text
@@ -30,10 +30,10 @@ module internal FontRefs =
 
     let builtinFonts =
         [
-            font "builtin:inter-regular" "Inter" 400 "normal" "Inter Regular" (global.Typeset.FontResources.interRegularBytes ())
-            font "builtin:inter-bold" "Inter" 700 "normal" "Inter Bold" (global.Typeset.FontResources.interBoldBytes ())
-            font "builtin:inter-italic" "Inter" 400 "italic" "Inter Italic" (global.Typeset.FontResources.interItalicBytes ())
-            font "builtin:inter-bolditalic" "Inter" 700 "italic" "Inter Bold Italic" (global.Typeset.FontResources.interBoldItalicBytes ())
+            font "builtin:inter-regular" "Inter" 400 "normal" "Inter Regular" (global.Rbt.Typeset.FontResources.interRegularBytes ())
+            font "builtin:inter-bold" "Inter" 700 "normal" "Inter Bold" (global.Rbt.Typeset.FontResources.interBoldBytes ())
+            font "builtin:inter-italic" "Inter" 400 "italic" "Inter Italic" (global.Rbt.Typeset.FontResources.interItalicBytes ())
+            font "builtin:inter-bolditalic" "Inter" 700 "italic" "Inter Bold Italic" (global.Rbt.Typeset.FontResources.interBoldItalicBytes ())
         ]
         |> List.map (fun face -> face.Reference, face)
         |> Map.ofList
@@ -82,22 +82,22 @@ module internal FontRefs =
             family + "-BoldItalic", "builtin:inter-bolditalic"
         ]
 
-    let builtinConfig () : global.Typeset.Typeset.Config =
-        { global.Typeset.Typeset.defaultConfig with
+    let builtinConfig () : global.Rbt.Typeset.Typeset.Config =
+        { global.Rbt.Typeset.Typeset.defaultConfig with
             Fonts =
                 configuredFaces
                 |> List.collect faceVariants
-                |> List.choose (fun (face, reference) -> tryBuiltin reference |> Option.map (fun font -> face, global.Typeset.Typeset.FontBytes font.Data))
+                |> List.choose (fun (face, reference) -> tryBuiltin reference |> Option.map (fun font -> face, global.Rbt.Typeset.Typeset.FontBytes font.Data))
                 |> Map.ofList }
 
-    let resolveFontRefs (resolver: string -> ServerFont option) (config: global.Typeset.Typeset.Config) (doc: Document) =
+    let resolveFontRefs (resolver: string -> ServerFont option) (config: global.Rbt.Typeset.Typeset.Config) (doc: Document) =
         doc.Assets
-        |> List.fold (fun (current: global.Typeset.Typeset.Config) asset ->
+        |> List.fold (fun (current: global.Rbt.Typeset.Typeset.Config) asset ->
             match asset.Kind with
             | FontRef ->
                 let reference = referenceString asset.Data
                 match resolver reference with
-                | Some font -> { current with Fonts = current.Fonts.Add(asset.Id, global.Typeset.Typeset.FontBytes font.Data) }
+                | Some font -> { current with Fonts = current.Fonts.Add(asset.Id, global.Rbt.Typeset.Typeset.FontBytes font.Data) }
                 | None -> invalidOp (sprintf "Unknown Typeset font reference '%s'" reference)
             | _ -> current) config
 

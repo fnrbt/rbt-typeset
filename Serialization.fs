@@ -1,13 +1,13 @@
 /// Binary serialization entry points for Typeset documents.
-namespace Typeset.Serialization
+namespace Rbt.Typeset.Serialization
 
 open System
-open Typeset
-open Typeset.Breaking
-open Typeset.Boxes
-open Typeset.Document
-open Typeset.Pages
-open Typeset.Styles
+open Rbt.Typeset
+open Rbt.Typeset.Breaking
+open Rbt.Typeset.Boxes
+open Rbt.Typeset.Document
+open Rbt.Typeset.Pages
+open Rbt.Typeset.Styles
 
 module Binary =
     type AssetKind =
@@ -27,7 +27,7 @@ module Binary =
     let private length (value: float<pt>) =
         Wire.Length.ofPoints (float value)
 
-    let private color (value: Typeset.Color) : Wire.Color =
+    let private color (value: Rbt.Typeset.Color) : Wire.Color =
         let clampByte v = byte (max 0 (min 255 (int (Math.Round(v * 255.0)))))
         { R = clampByte value.R; G = clampByte value.G; B = clampByte value.B; A = clampByte value.A }
 
@@ -129,7 +129,7 @@ module Binary =
         Wire.Paragraph (paragraphFromInlines style inlines)
 
     let private tableCellStyle (style: TableCellStyle) : Wire.CellStyle =
-        let border (border: Typeset.BorderStyle) : Wire.StrokeStyle = {
+        let border (border: Rbt.Typeset.BorderStyle) : Wire.StrokeStyle = {
             Color = color border.Color
             Width = length border.Width
             Dash = []
@@ -382,17 +382,17 @@ module Binary =
         serializeWithAssets [] doc
 
     /// Deserialize the deterministic binary payload into the canonical Typeset document model.
-    let deserializeWithConfig (config: Typeset.Config) (bytes: byte[]) : Document.Document =
+    let deserializeWithConfig (config: Rbt.Typeset.Typeset.Config) (bytes: byte[]) : Document.Document =
         bytes
         |> Wire.Codec.decode
         |> Wire.Adapter.toTypesetDocumentWithConfig config
 
     /// Deserialize the deterministic binary payload into the canonical Typeset document model.
     let deserialize (bytes: byte[]) : Document.Document =
-        deserializeWithConfig Typeset.defaultConfig bytes
+        deserializeWithConfig Rbt.Typeset.Typeset.defaultConfig bytes
 
     /// Render serialized Typeset document bytes to PDF bytes.
-    let renderPdf (config: Typeset.Config) (bytes: byte[]) : byte[] =
+    let renderPdf (config: Rbt.Typeset.Typeset.Config) (bytes: byte[]) : byte[] =
         let payload = Wire.Codec.decode bytes
         let config = Wire.FontRefs.resolveBuiltinFontRefs config payload
         Wire.Adapter.toPdfBytes config payload

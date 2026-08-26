@@ -1,12 +1,12 @@
 /// Render Typeset documents to HTML
-namespace Typeset.Html
+namespace Rbt.Typeset.Html
 
 open System
 open System.Text
-open Typeset
-open Typeset.Styles
-open Typeset.Document
-open Typeset.Breaking
+open Rbt.Typeset
+open Rbt.Typeset.Styles
+open Rbt.Typeset.Document
+open Rbt.Typeset.Breaking
 
 /// Options for HTML rendering
 type HtmlOptions = {

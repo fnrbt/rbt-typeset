@@ -1,8 +1,8 @@
 /// Helpers for building boxes
-namespace Typeset.Boxes
+namespace Rbt.Typeset.Boxes
 
-open Typeset
-open Typeset.Shaping
+open Rbt.Typeset
+open Rbt.Typeset.Shaping
 
 /// Box building functions
 module Build =

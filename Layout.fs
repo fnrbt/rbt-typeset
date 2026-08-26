@@ -1,13 +1,13 @@
 /// Layout engine
-namespace Typeset.Layout
+namespace Rbt.Typeset.Layout
 
-open Typeset
-open Typeset.Boxes
-open Typeset.Shaping
-open Typeset.Breaking
-open Typeset.Styles
-open Typeset.Pages
-open Typeset.Document
+open Rbt.Typeset
+open Rbt.Typeset.Boxes
+open Rbt.Typeset.Shaping
+open Rbt.Typeset.Breaking
+open Rbt.Typeset.Styles
+open Rbt.Typeset.Pages
+open Rbt.Typeset.Document
 
 /// Generic table layout callbacks. Source-specific adapters should resolve their
 /// own semantics before producing Document tables or provide callbacks with
@@ -58,15 +58,23 @@ module TableLayoutPolicy =
         let rowHeight = cellBoxes |> List.map Box.height |> List.fold max 0.0<pt>
         cellBoxes |> List.map (fun cellBox ->
             match cellBox with
-            | Box.Cell (content, bg, bt, br, bb, bl, pl, pr) ->
+            | Box.Cell (content, bg, bt, br, bb, bl, pl, pr, verticalAlign) ->
                 let contentHeight = Box.height content
                 if contentHeight < rowHeight then
                     match content with
                     | Box.VBox (items, w, _, d) ->
                         let padding = rowHeight - contentHeight
-                        let paddedItems = items @ [VItemGlue (Glue.fixedWidth padding)]
+                        let topPadding, bottomPadding =
+                            match verticalAlign with
+                            | CellBottom -> padding, 0.0<pt>
+                            | CellMiddle -> padding / 2.0, padding / 2.0
+                            | CellTop -> 0.0<pt>, padding
+                        let paddedItems =
+                            [ if topPadding > 0.0<pt> then VItemGlue (Glue.fixedWidth topPadding)
+                              yield! items
+                              if bottomPadding > 0.0<pt> then VItemGlue (Glue.fixedWidth bottomPadding) ]
                         let paddedContent = Box.VBox (paddedItems, w, rowHeight, d)
-                        Box.Cell (paddedContent, bg, bt, br, bb, bl, pl, pr)
+                        Box.Cell (paddedContent, bg, bt, br, bb, bl, pl, pr, verticalAlign)
                     | _ -> cellBox
                 else cellBox
             | _ -> cellBox)
@@ -625,13 +633,19 @@ module Layout =
                 let totalHeight = cellStyle.PaddingTop + contentHeight + cellStyle.PaddingBottom
                 let contentBox = Box.VBox (cellItems, cellWidth, totalHeight, 0.0<pt>)
                 // Wrap with Cell to carry background/border style info
-                Box.cell cellStyle.BackgroundColor cellStyle.BorderTop cellStyle.BorderRight cellStyle.BorderBottom cellStyle.BorderLeft cellStyle.PaddingLeft cellStyle.PaddingRight contentBox
+                let verticalAlign =
+                    match cellStyle.VerticalAlign with
+                    | Bottom -> CellBottom
+                    | Middle -> CellMiddle
+                    | Baseline
+                    | Top -> CellTop
+                Box.cellWithVerticalAlign verticalAlign cellStyle.BackgroundColor cellStyle.BorderTop cellStyle.BorderRight cellStyle.BorderBottom cellStyle.BorderLeft cellStyle.PaddingLeft cellStyle.PaddingRight contentBox
 
             let stretchCellHeight targetHeight box =
                 match box with
-                | Box.Cell (Box.VBox (items, w, h, d), bg, bt, br, bb, bl, pl, pr) when h < targetHeight ->
+                | Box.Cell (Box.VBox (items, w, h, d), bg, bt, br, bb, bl, pl, pr, verticalAlign) when h < targetHeight ->
                     let paddedContent = Box.VBox (items @ [VItemGlue (Glue.fixedWidth (targetHeight - h))], w, targetHeight, d)
-                    Box.Cell (paddedContent, bg, bt, br, bb, bl, pl, pr)
+                    Box.Cell (paddedContent, bg, bt, br, bb, bl, pl, pr, verticalAlign)
                 | _ -> box
 
             let layoutRows (rows: TableRow list) : (Box * bool) list =
@@ -1145,7 +1159,7 @@ module Layout =
                         |> List.fold max 0.0<pt>
                     | Box.Content (_, w, _, _) -> w
                     | Box.Kern w -> w
-                    | Box.Cell (content, _, _, _, _, _, _, _) -> getContentWidth content
+                    | Box.Cell (content, _, _, _, _, _, _, _, _) -> getContentWidth content
                     | Box.Rotated _ as rotated -> Box.width rotated  // Use rotated bounding box width
 
                 // First pass: calculate basis sizes (some may need measuring)

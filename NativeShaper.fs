@@ -1,9 +1,9 @@
 /// Native text shaper using Shaper library
 /// Provides full OpenType shaping with GSUB (ligatures) and GPOS (kerning)
-namespace Typeset.Shaping
+namespace Rbt.Typeset.Shaping
 
-open Typeset
-module Api = global.Shaper.Shaper
+open Rbt.Typeset
+module Api = global.Rbt.Shaper.Shaper
 
 /// Native shaper using Shaper for OpenType shaping
 /// Supports ligatures (GSUB) and kerning (GPOS)
@@ -68,7 +68,7 @@ type NativeShaper(fonts: Map<string, Api.ParsedFont>) =
             let metrics = Api.getMetrics font
 
             // Get space width
-            let spaceGlyph = global.Shaper.OpenType.Types.CmapLookup.lookup font.Cmap (int ' ')
+            let spaceGlyph = global.Rbt.Shaper.OpenType.Types.CmapLookup.lookup font.Cmap (int ' ')
             let spaceWidth =
                 if spaceGlyph > 0 && spaceGlyph < font.GlyphWidths.Length then
                     toPoints font fontSize font.GlyphWidths.[spaceGlyph]

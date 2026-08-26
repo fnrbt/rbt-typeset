@@ -1,8 +1,8 @@
 /// Line breaking algorithm
-namespace Typeset.Breaking
+namespace Rbt.Typeset.Breaking
 
-open Typeset
-open Typeset.Boxes
+open Rbt.Typeset
+open Rbt.Typeset.Boxes
 
 /// Text alignment
 type Alignment =
@@ -519,7 +519,7 @@ module BuildLines =
                 | HItemBox b -> getBoxText b
                 | _ -> None)
         | Box.Kern _ -> None
-        | Box.Cell (content, _, _, _, _, _, _, _) -> getBoxText content
+        | Box.Cell (content, _, _, _, _, _, _, _, _) -> getBoxText content
         | Box.VBox _ -> None
         | Box.Rotated (content, _) -> getBoxText content
 
@@ -537,7 +537,7 @@ module BuildLines =
                 | HItemBox b -> getLastBoxText b
                 | _ -> None)
         | Box.Kern _ -> None
-        | Box.Cell (content, _, _, _, _, _, _, _) -> getLastBoxText content
+        | Box.Cell (content, _, _, _, _, _, _, _, _) -> getLastBoxText content
         | Box.VBox _ -> None
         | Box.Rotated (content, _) -> getLastBoxText content
 

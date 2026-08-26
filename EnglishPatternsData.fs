@@ -1,6 +1,6 @@
 /// Full TeX hyph-en-us hyphenation patterns (~4938 patterns)
 /// Source: https://github.com/hyphenation/tex-hyphen
-module Typeset.Hyphenation.EnglishPatternsData
+module Rbt.Typeset.Hyphenation.EnglishPatternsData
 
 /// US English hyphenation patterns from TeX hyph-en-us
 let patterns = [|

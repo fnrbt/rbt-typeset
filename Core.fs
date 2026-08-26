@@ -1,15 +1,15 @@
 /// Mid-level typesetting API for clients that own their document model.
-/// Most callers should use Typeset.Document and Typeset.Typeset.render; this
+/// Most callers should use Rbt.Typeset.Document and Rbt.Typeset.Typeset.render; this
 /// namespace is for integrations, such as Word printing, that need staged
 /// access to shaping, line layout, page layout, and backend-neutral rendering.
-namespace Typeset.Core
+namespace Rbt.Typeset.Core
 
-open Typeset
-open Typeset.Shaping
-open Typeset.Boxes
-open Typeset.Breaking
-open Typeset.Pages
-open Typeset.Drawing
+open Rbt.Typeset
+open Rbt.Typeset.Shaping
+open Rbt.Typeset.Boxes
+open Rbt.Typeset.Breaking
+open Rbt.Typeset.Pages
+open Rbt.Typeset.Drawing
 
 /// Context for staged layout operations.
 type Context = {
@@ -281,12 +281,12 @@ module Layout =
         PageBreaker.breakPages { PageBreakParams.defaults with Template = template } items
 
 /// Backend-neutral drawing commands emitted from positioned boxes/pages.
-type DrawCommand = Typeset.Drawing.DrawCommand
+type DrawCommand = Rbt.Typeset.Drawing.DrawCommand
 
 module Render =
     let private rect color x y width height = Draw.fillRect color x y width height
 
-    let private renderTextDecoration (run: ShapedRun) (style: Typeset.Boxes.InlineStyle) x y =
+    let private renderTextDecoration (run: ShapedRun) (style: Rbt.Typeset.Boxes.InlineStyle) x y =
         let width = run.TotalAdvance
         let lineColor = style.Color |> Option.defaultValue Colors.black
         let thickness = max 0.5<pt> (run.FontSize * 0.05)
@@ -303,7 +303,7 @@ module Render =
                 rect lineColor x (y + run.Ascender * 0.35) width thickness
             ]
 
-    let private renderStyledText (run: ShapedRun) (style: Typeset.Boxes.InlineStyle) x y =
+    let private renderStyledText (run: ShapedRun) (style: Rbt.Typeset.Boxes.InlineStyle) x y =
         let background =
             match style.Background with
             | Some color -> [rect color x (y - run.Descender) run.TotalAdvance (run.Ascender + run.Descender)]
@@ -320,11 +320,79 @@ module Render =
         match box with
         | Box.Content (content, width, height, _) ->
             match content with
-            | Typeset.Boxes.Text run -> [DrawCommand.DrawText (run, Typeset.Boxes.InlineStyle.none, x, y)]
-            | Typeset.Boxes.StyledText (run, style) -> renderStyledText run style x y
-            | Typeset.Boxes.Rule -> [Draw.fillRect Colors.black x y width height]
-            | Typeset.Boxes.Image name -> [Draw.image name x y width height]
-            | Typeset.Boxes.CroppedImage (name, crop) -> [Draw.croppedImage name crop x y width height]
+            | Rbt.Typeset.Boxes.Text run -> [DrawCommand.DrawText (run, Rbt.Typeset.Boxes.InlineStyle.none, x, y)]
+            | Rbt.Typeset.Boxes.StyledText (run, style) -> renderStyledText run style x y
+            | Rbt.Typeset.Boxes.Rule -> [Draw.fillRect Colors.black x y width height]
+            | Rbt.Typeset.Boxes.Image name -> [Draw.image name x y width height]
+            | Rbt.Typeset.Boxes.CroppedImage (name, crop) -> [Draw.croppedImage name crop x y width height]
+
+        | Box.HBox (items, _, _, _) when items |> List.exists (function HItemBox (Box.Cell _) -> true | _ -> false) ->
+            let stroke (border: BorderStyle) : Rbt.Typeset.BorderGrid.Stroke =
+                { Color = border.Color
+                  Width = border.Width
+                  Style = Some "single"
+                  Priority = 0 }
+
+            let renderCellContent content background paddingLeft cellX =
+                let width = Box.width content
+                let height = Box.height content
+                let backgroundCommands = background |> Option.map (fun color -> Draw.fillRect color cellX y width height) |> Option.toList
+                backgroundCommands @ renderBox content (cellX + paddingLeft) y
+
+            let dashPattern (width: float<pt>) (style: string option) : float<pt> list =
+                match Rbt.Typeset.BorderGrid.styleKey style with
+                | "dotted" -> [width; width]
+                | "dashed"
+                | "dashsmallgap" -> [width * 3.0; width * 1.5]
+                | "dotdash"
+                | "dashdotstroked" -> [width * 3.0; width * 1.5; width; width * 1.5]
+                | "dotdotdash" -> [width * 3.0; width * 1.5; width; width * 1.5; width; width * 1.5]
+                | _ -> []
+
+            let strokeParts (width: float<pt>) style =
+                let width = max 0.25<pt> width
+                Rbt.Typeset.BorderGrid.strokePattern style
+                |> List.map (fun (offset, partWidth) -> offset * width, max 0.25<pt> (partWidth * width))
+
+            let renderSegment (segment: Rbt.Typeset.BorderGrid.Segment) =
+                strokeParts segment.Stroke.Width segment.Stroke.Style
+                |> List.map (fun (offset, width) ->
+                    let x1, y1, x2, y2 =
+                        if segment.Y1 = segment.Y2 then segment.X1, segment.Y1 + offset, segment.X2, segment.Y2 + offset
+                        else segment.X1 + offset, segment.Y1, segment.X2 + offset, segment.Y2
+                    let style = { Rbt.Typeset.Drawing.StrokeStyle.create segment.Stroke.Color width with Dash = dashPattern width segment.Stroke.Style }
+                    DrawCommand.StrokePath (style, [Rbt.Typeset.Drawing.MoveTo { X = x1; Y = y1 }; Rbt.Typeset.Drawing.LineTo { X = x2; Y = y2 }]))
+
+            let mutable currentX = x
+            let mutable contentCommands = []
+            let mutable cells: Rbt.Typeset.BorderGrid.Cell list = []
+            for item in items do
+                match item with
+                | HItemBox (Box.Cell (content, background, borderTop, borderRight, borderBottom, borderLeft, paddingLeft, _, _)) ->
+                    let width = Box.width content
+                    let height = Box.height content
+                    contentCommands <- contentCommands @ renderCellContent content background paddingLeft currentX
+                    cells <- cells @ [{ X = currentX
+                                        Y = y
+                                        Width = width
+                                        Height = height
+                                        Edges = { Top = borderTop |> Option.map stroke
+                                                  Right = borderRight |> Option.map stroke
+                                                  Bottom = borderBottom |> Option.map stroke
+                                                  Left = borderLeft |> Option.map stroke } }]
+                    currentX <- currentX + width
+                | HItemBox child ->
+                    contentCommands <- contentCommands @ renderBox child currentX y
+                    currentX <- currentX + Box.width child
+                | HItemGlue glue -> currentX <- currentX + glue.Width
+                | HItemPenalty _ -> ()
+                | HItemDiscretionary (_, _, Some noBreak) ->
+                    contentCommands <- contentCommands @ renderBox noBreak currentX y
+                    currentX <- currentX + Box.width noBreak
+                | HItemDiscretionary _ -> ()
+
+            let borderCommands = cells |> Rbt.Typeset.BorderGrid.resolve |> List.collect renderSegment
+            contentCommands @ borderCommands
 
         | Box.HBox (items, _, _, _) ->
             let mutable currentX = x
@@ -367,7 +435,7 @@ module Render =
 
         | Box.Kern _ -> []
 
-        | Box.Cell (content, background, borderTop, borderRight, borderBottom, borderLeft, paddingLeft, _) ->
+        | Box.Cell (content, background, borderTop, borderRight, borderBottom, borderLeft, paddingLeft, _, _) ->
             let width = Box.width content
             let height = Box.height content
 

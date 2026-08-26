@@ -1,9 +1,9 @@
 /// Backend-neutral vector drawing commands for print/render backends.
-namespace Typeset.Drawing
+namespace Rbt.Typeset.Drawing
 
-open Typeset
-open Typeset.Boxes
-open Typeset.Shaping
+open Rbt.Typeset
+open Rbt.Typeset.Boxes
+open Rbt.Typeset.Shaping
 
 type Point = {
     X: float<pt>
@@ -88,27 +88,27 @@ module Draw =
     let croppedImage name crop x y width height = DrawCroppedImage (name, crop, rect x y width height)
 
 module Pdf =
-    open FsPdf
-    open FsPdf.Draw
+    open Rbt.Pdf
+    open Rbt.Pdf.Draw
 
     type Context = {
         Fonts: Map<string, Font.TrueTypeFont>
         Images: Map<string, string>
     }
 
-    let private toFsPdfColor (color: Typeset.Color) : FsPdf.Color.Color =
-        FsPdf.Color.rgb color.R color.G color.B
+    let private toFsPdfColor (color: Rbt.Typeset.Color) : Rbt.Pdf.Color.Color =
+        Rbt.Pdf.Color.rgb color.R color.G color.B
 
-    let private fillAlpha (color: Typeset.Color) =
+    let private fillAlpha (color: Rbt.Typeset.Color) =
         if color.A < 1.0 then [DrawOp.SetFillAlpha color.A] else []
 
-    let private strokeAlpha (color: Typeset.Color) =
+    let private strokeAlpha (color: Rbt.Typeset.Color) =
         if color.A < 1.0 then [DrawOp.SetStrokeAlpha color.A] else []
 
-    let private resetFillAlpha (color: Typeset.Color) =
+    let private resetFillAlpha (color: Rbt.Typeset.Color) =
         if color.A < 1.0 then [DrawOp.SetFillAlpha 1.0] else []
 
-    let private resetStrokeAlpha (color: Typeset.Color) =
+    let private resetStrokeAlpha (color: Rbt.Typeset.Color) =
         if color.A < 1.0 then [DrawOp.SetStrokeAlpha 1.0] else []
 
     let private lineCap = function
@@ -181,7 +181,7 @@ module Pdf =
     let private textOps ctx run (style: InlineStyle) x y =
         match style.Color with
         | Some color ->
-            fillAlpha color @ [DrawOp.SetFillColor (toFsPdfColor color)] @ renderTextRun ctx run x y @ resetFillAlpha color @ [DrawOp.SetFillColor FsPdf.Color.black]
+            fillAlpha color @ [DrawOp.SetFillColor (toFsPdfColor color)] @ renderTextRun ctx run x y @ resetFillAlpha color @ [DrawOp.SetFillColor Rbt.Pdf.Color.black]
         | None -> renderTextRun ctx run x y
 
     let toDrawOps (ctx: Context) (command: DrawCommand) : DrawOp list =
@@ -192,7 +192,7 @@ module Pdf =
                 DrawOp.SetFillColor (toFsPdfColor color)
                 DrawOp.Rect (float rect.X, float rect.Y, float rect.Width, float rect.Height)
                 DrawOp.Fill
-            ] @ resetFillAlpha color @ [DrawOp.SetFillColor FsPdf.Color.black]
+            ] @ resetFillAlpha color @ [DrawOp.SetFillColor Rbt.Pdf.Color.black]
         | DrawCommand.StrokeRect (style, rect) ->
             strokeStyleOps style @ [
                 DrawOp.Rect (float rect.X, float rect.Y, float rect.Width, float rect.Height)
@@ -203,7 +203,7 @@ module Pdf =
                 match fillRule with
                 | NonZero -> DrawOp.Fill
                 | EvenOdd -> DrawOp.FillEvenOdd
-            ] @ resetFillAlpha color @ [DrawOp.SetFillColor FsPdf.Color.black]
+            ] @ resetFillAlpha color @ [DrawOp.SetFillColor Rbt.Pdf.Color.black]
         | DrawCommand.StrokePath (style, path) ->
             strokeStyleOps style @ pathOps path @ [DrawOp.Stroke] @ resetStrokeStyleOps style
         | DrawCommand.DrawImage (name, rect) ->

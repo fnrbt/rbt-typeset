@@ -1,8 +1,8 @@
 /// Text shaping abstraction layer
 /// Designed to support future HarfBuzz-style complex script shaping
-namespace Typeset.Shaping
+namespace Rbt.Typeset.Shaping
 
-open Typeset
+open Rbt.Typeset
 
 /// Text direction for layout
 type Direction =

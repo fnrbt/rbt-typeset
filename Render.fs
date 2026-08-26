@@ -1,14 +1,14 @@
 /// PDF rendering: converts positioned boxes to FsPdf DrawOps
-namespace Typeset.Render
+namespace Rbt.Typeset.Render
 
-open Typeset
-open Typeset.Boxes
-open Typeset.Shaping
-open Typeset.Styles
-open Typeset.Pages
-open Typeset.Drawing
-open FsPdf
-open FsPdf.Draw
+open Rbt.Typeset
+open Rbt.Typeset.Boxes
+open Rbt.Typeset.Shaping
+open Rbt.Typeset.Styles
+open Rbt.Typeset.Pages
+open Rbt.Typeset.Drawing
+open Rbt.Pdf
+open Rbt.Pdf.Draw
 
 /// Render context
 type RenderContext = {
@@ -199,6 +199,76 @@ module Render =
                 // y is already the bottom of the box (after height subtracted by VBox)
                 renderCroppedImage ctx name crop w h x y
 
+        | Box.HBox (items, _, _, _) when items |> List.exists (function HItemBox (Box.Cell _) -> true | _ -> false) ->
+            // Render table-row cells in phases so shared borders are resolved once per row.
+            let stroke (border: BorderStyle) : Rbt.Typeset.BorderGrid.Stroke =
+                { Color = border.Color
+                  Width = border.Width
+                  Style = Some "single"
+                  Priority = 0 }
+
+            let renderCellContent content background paddingLeft cellX =
+                let w = Box.width content
+                let h = Box.height content
+                let bgOps = background |> Option.map (fun color -> fillRect color cellX y w h) |> Option.toList
+                bgOps @ renderBox ctx content (cellX + paddingLeft) y
+
+            let dashPattern (width: float<pt>) (style: string option) : float<pt> list =
+                match Rbt.Typeset.BorderGrid.styleKey style with
+                | "dotted" -> [width; width]
+                | "dashed"
+                | "dashsmallgap" -> [width * 3.0; width * 1.5]
+                | "dotdash"
+                | "dashdotstroked" -> [width * 3.0; width * 1.5; width; width * 1.5]
+                | "dotdotdash" -> [width * 3.0; width * 1.5; width; width * 1.5; width; width * 1.5]
+                | _ -> []
+
+            let strokeParts (width: float<pt>) style =
+                let width = max 0.25<pt> width
+                Rbt.Typeset.BorderGrid.strokePattern style
+                |> List.map (fun (offset, partWidth) -> offset * width, max 0.25<pt> (partWidth * width))
+
+            let renderSegment (segment: Rbt.Typeset.BorderGrid.Segment) =
+                strokeParts segment.Stroke.Width segment.Stroke.Style
+                |> List.map (fun (offset, width) ->
+                    let x1, y1, x2, y2 =
+                        if segment.Y1 = segment.Y2 then segment.X1, segment.Y1 + offset, segment.X2, segment.Y2 + offset
+                        else segment.X1 + offset, segment.Y1, segment.X2 + offset, segment.Y2
+                    let style = { Rbt.Typeset.Drawing.StrokeStyle.create segment.Stroke.Color width with Dash = dashPattern width segment.Stroke.Style }
+                    DrawCommand.StrokePath (style, [Rbt.Typeset.Drawing.MoveTo { X = x1; Y = y1 }; Rbt.Typeset.Drawing.LineTo { X = x2; Y = y2 }]))
+
+            let mutable currentX = x
+            let mutable contentOps = []
+            let mutable cells: Rbt.Typeset.BorderGrid.Cell list = []
+            for item in items do
+                match item with
+                | HItemBox (Box.Cell (content, background, borderTop, borderRight, borderBottom, borderLeft, paddingLeft, _paddingRight, _)) ->
+                    let w = Box.width content
+                    let h = Box.height content
+                    contentOps <- contentOps @ renderCellContent content background paddingLeft currentX
+                    cells <- cells @ [{ X = currentX
+                                        Y = y
+                                        Width = w
+                                        Height = h
+                                        Edges = { Top = borderTop |> Option.map stroke
+                                                  Right = borderRight |> Option.map stroke
+                                                  Bottom = borderBottom |> Option.map stroke
+                                                  Left = borderLeft |> Option.map stroke } }]
+                    currentX <- currentX + w
+                | HItemBox b ->
+                    contentOps <- contentOps @ renderBox ctx b currentX y
+                    currentX <- currentX + Box.width b
+                | HItemGlue g ->
+                    currentX <- currentX + g.Width
+                | HItemPenalty _ -> ()
+                | HItemDiscretionary (_, _, Some nb) ->
+                    contentOps <- contentOps @ renderBox ctx nb currentX y
+                    currentX <- currentX + Box.width nb
+                | HItemDiscretionary _ -> ()
+
+            let borderOps = cells |> Rbt.Typeset.BorderGrid.resolve |> List.collect renderSegment
+            contentOps @ borderOps
+
         | Box.HBox (items, _, _, _) ->
             // Render items left to right
             let mutable currentX = x
@@ -249,7 +319,7 @@ module Render =
         | Box.Kern _ ->
             []  // Kerns are just spacing, nothing to render
 
-        | Box.Cell (content, background, borderTop, borderRight, borderBottom, borderLeft, paddingLeft, _paddingRight) ->
+        | Box.Cell (content, background, borderTop, borderRight, borderBottom, borderLeft, paddingLeft, _paddingRight, _) ->
             let w = Box.width content
             let h = Box.height content
 
@@ -340,13 +410,13 @@ module Render =
     let renderPositionedBox (ctx: RenderContext) (pbox: PositionedBox) : DrawCommand list =
         renderBox ctx pbox.Box pbox.X pbox.Y
 
-    let private pdfContext (ctx: RenderContext) : Typeset.Drawing.Pdf.Context = {
+    let private pdfContext (ctx: RenderContext) : Rbt.Typeset.Drawing.Pdf.Context = {
         Fonts = ctx.Fonts
         Images = ctx.Images
     }
 
     let private toPdfOps ctx commands =
-        Typeset.Drawing.Pdf.toDrawOpList (pdfContext ctx) commands
+        Rbt.Typeset.Drawing.Pdf.toDrawOpList (pdfContext ctx) commands
 
     let renderPageDrawing (ctx: RenderContext) (page: Page) (totalPages: int) : DrawCommand list =
         let template = page.Template
@@ -406,9 +476,9 @@ module Render =
 
 /// Render all pages and build a PDF document
 module PdfBuilder =
-    open FsPdf.Doc
+    open Rbt.Pdf.Doc
 
-    let private drawingContext fonts images : Typeset.Drawing.Pdf.Context = {
+    let private drawingContext fonts images : Rbt.Typeset.Drawing.Pdf.Context = {
         Fonts = fonts
         Images = images |> Map.map (fun name _ -> name)
     }
@@ -495,14 +565,14 @@ module PdfBuilder =
 
     /// Build a complete PDF from already-rendered drawing pages. Fonts are
     /// subsetted to only the glyphs actually referenced after PDF lowering.
-    let buildPdfWithImagesFromDrawingPages (fonts: Map<string, Font.TrueTypeFont>) (images: Map<string, ImageInfo>) (drawingPages: (PageGeometry * Typeset.Drawing.DrawCommand list) list) : byte[] =
+    let buildPdfWithImagesFromDrawingPages (fonts: Map<string, Font.TrueTypeFont>) (images: Map<string, ImageInfo>) (drawingPages: (PageGeometry * Rbt.Typeset.Drawing.DrawCommand list) list) : byte[] =
         let builder = create ()
         let drawingCtx = drawingContext fonts images
 
         let renderedPages =
             drawingPages
             |> List.map (fun (geom, commands) ->
-                geom, Typeset.Drawing.Pdf.toDrawOpList drawingCtx commands)
+                geom, Rbt.Typeset.Drawing.Pdf.toDrawOpList drawingCtx commands)
 
         let usage = collectGlyphUsage (renderedPages |> List.map snd)
 
@@ -561,7 +631,7 @@ module PdfBuilder =
                 | Ok _ -> ()
                 | Error error -> invalidOp (sprintf "Invalid PNG image '%s': %s" name error)
             | RgbFlate ->
-                let pdfInfo: FsPdf.Image.ImageInfo = {
+                let pdfInfo: Rbt.Pdf.Image.ImageInfo = {
                     Width = imgInfo.PixelWidth
                     Height = imgInfo.PixelHeight
                     ColorSpace = "DeviceRGB"
@@ -569,7 +639,7 @@ module PdfBuilder =
                     Data = imgInfo.Data
                     Filter = Some "FlateDecode"
                 }
-                let imgRef = FsPdf.Image.toXObject builder.Doc pdfInfo
+                let imgRef = Rbt.Pdf.Image.toXObject builder.Doc pdfInfo
                 builder.Images <- Map.add name imgRef builder.Images
 
         let imageNames = images |> Map.keys |> List.ofSeq

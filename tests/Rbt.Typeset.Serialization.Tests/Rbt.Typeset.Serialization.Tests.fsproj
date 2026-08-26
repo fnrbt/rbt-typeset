@@ -4,9 +4,9 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../Typeset.fsproj" />
+    <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="Program.fs" />
+    <ProjectReference Include="../../Rbt.Typeset.fsproj" />
   </ItemGroup>
 </Project>
