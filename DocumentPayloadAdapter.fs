@@ -1,24 +1,24 @@
 /// Transitional adapter for serialized Typeset document payloads.
-namespace Typeset.Wire
+namespace Rbt.Typeset.Wire
 
-open Typeset
-open Typeset.Breaking
-open Typeset.Document
-open Typeset.Boxes
-open Typeset.Layout
-open Typeset.Pages
-open Typeset.Shaping
-open Typeset.Styles
+open Rbt.Typeset
+open Rbt.Typeset.Breaking
+open Rbt.Typeset.Document
+open Rbt.Typeset.Boxes
+open Rbt.Typeset.Layout
+open Rbt.Typeset.Pages
+open Rbt.Typeset.Shaping
+open Rbt.Typeset.Styles
 
 module internal Adapter =
     let private toPt (value: Length) : float<pt> = Length.toPoints value * 1.0<pt>
 
-    let private toColor (color: Wire.Color) : Typeset.Color =
-        Typeset.Colors.rgba (float color.R / 255.0) (float color.G / 255.0) (float color.B / 255.0) (float color.A / 255.0)
+    let private toColor (color: Wire.Color) : Rbt.Typeset.Color =
+        Rbt.Typeset.Colors.rgba (float color.R / 255.0) (float color.G / 255.0) (float color.B / 255.0) (float color.A / 255.0)
 
     let private toImageCrop (crop: Wire.ImageCrop) =
         let scale = 1000000.0
-        global.Typeset.ImageCrop.create (float crop.Left / scale) (float crop.Top / scale) (float crop.Right / scale) (float crop.Bottom / scale)
+        global.Rbt.Typeset.ImageCrop.create (float crop.Left / scale) (float crop.Top / scale) (float crop.Right / scale) (float crop.Bottom / scale)
 
     let private toPoint (point: Wire.Point) : Drawing.Point = { X = toPt point.X; Y = toPt point.Y }
     let private toRect (rect: Wire.Rect) : Drawing.Rect = { X = toPt rect.X; Y = toPt rect.Y; Width = toPt rect.Width; Height = toPt rect.Height }
@@ -163,7 +163,7 @@ module internal Adapter =
         let textSpans = para.Inlines |> List.choose (toSpanForPage page)
         if List.isEmpty textSpans then [] else [RichParagraph (textSpans, toParagraphStyle para)]
 
-    let private toBorder (stroke: Wire.StrokeStyle) : Typeset.BorderStyle = {
+    let private toBorder (stroke: Wire.StrokeStyle) : Rbt.Typeset.BorderStyle = {
         Color = toColor stroke.Color
         Width = toPt stroke.Width
     }
@@ -230,19 +230,19 @@ module internal Adapter =
 
     let private toElements block = toElementsForPage None block
 
-    let private loadFsPdfFonts (config: Typeset.Typeset.Config) : Map<string, FsPdf.Font.TrueTypeFont> =
+    let private loadFsPdfFonts (config: Rbt.Typeset.Typeset.Config) : Map<string, Rbt.Pdf.Font.TrueTypeFont> =
         config.Fonts
         |> Map.map (fun _ source ->
             match source with
-            | Typeset.Typeset.FontPath path -> FsPdf.Font.loadTrueType path
-            | Typeset.Typeset.FontBytes bytes -> FsPdf.Font.parseTrueType bytes)
+            | Rbt.Typeset.Typeset.FontPath path -> Rbt.Pdf.Font.loadTrueType path
+            | Rbt.Typeset.Typeset.FontBytes bytes -> Rbt.Pdf.Font.parseTrueType bytes)
 
-    let private loadNativeFonts (config: Typeset.Typeset.Config) : Map<string, global.Shaper.Shaper.ParsedFont> =
+    let private loadNativeFonts (config: Rbt.Typeset.Typeset.Config) : Map<string, global.Rbt.Shaper.Shaper.ParsedFont> =
         config.Fonts
         |> Map.map (fun _ source ->
             match source with
-            | Typeset.Typeset.FontPath path -> System.IO.File.ReadAllBytes path |> global.Shaper.Shaper.parseFont
-            | Typeset.Typeset.FontBytes bytes -> global.Shaper.Shaper.parseFont bytes)
+            | Rbt.Typeset.Typeset.FontPath path -> System.IO.File.ReadAllBytes path |> global.Rbt.Shaper.Shaper.parseFont
+            | Rbt.Typeset.Typeset.FontBytes bytes -> global.Rbt.Shaper.Shaper.parseFont bytes)
 
     let private runningBox (ctx: LayoutContext) page blocks =
         let items = blocks |> List.collect (toElementsForPage page >> List.collect (Layout.layoutElement ctx))
@@ -332,18 +332,18 @@ module internal Adapter =
 
         loop initialTemplate initialRunning None [] [] blocks
 
-    let private addAsset (config: Typeset.Typeset.Config) (asset: Wire.Asset) =
+    let private addAsset (config: Rbt.Typeset.Typeset.Config) (asset: Wire.Asset) =
         match asset.Kind with
-        | Wire.Font -> { config with Fonts = config.Fonts.Add(asset.Id, Typeset.Typeset.FontBytes asset.Data) }
+        | Wire.Font -> { config with Fonts = config.Fonts.Add(asset.Id, Rbt.Typeset.Typeset.FontBytes asset.Data) }
         | Wire.FontRef -> config
         | Wire.Png
         | Wire.Jpeg
         | Wire.Gif ->
-            match Typeset.ImageInfo.fromBytes asset.Data with
+            match Rbt.Typeset.ImageInfo.fromBytes asset.Data with
             | Some image -> { config with Images = config.Images.Add(asset.Id, image) }
             | None -> invalidOp (sprintf "Invalid image asset '%s'" asset.Id)
 
-    let toTypesetDocumentWithConfig (config: Typeset.Typeset.Config) (doc: Wire.Document) : Document.Document =
+    let toTypesetDocumentWithConfig (config: Rbt.Typeset.Typeset.Config) (doc: Wire.Document) : Document.Document =
         let nativeFonts = loadNativeFonts config
         let shaper = NativeShaper.fromFonts nativeFonts
         let contentDoc = {
@@ -364,16 +364,16 @@ module internal Adapter =
             Sections = sections }
 
     let toTypesetDocument (doc: Wire.Document) : Document.Document =
-        toTypesetDocumentWithConfig Typeset.Typeset.defaultConfig doc
+        toTypesetDocumentWithConfig Rbt.Typeset.Typeset.defaultConfig doc
 
-    let toConfig (baseConfig: Typeset.Typeset.Config) (doc: Wire.Document) : Typeset.Typeset.Config =
+    let toConfig (baseConfig: Rbt.Typeset.Typeset.Config) (doc: Wire.Document) : Rbt.Typeset.Typeset.Config =
         (baseConfig, doc.Assets)
         ||> List.fold addAsset
 
-    let toPdfBytes (config: Typeset.Typeset.Config) (doc: Wire.Document) : byte[] =
+    let toPdfBytes (config: Rbt.Typeset.Typeset.Config) (doc: Wire.Document) : byte[] =
         let config = toConfig config doc
         let nativeFonts = loadNativeFonts config
         let shaper = NativeShaper.fromFonts nativeFonts
         let fonts = loadFsPdfFonts config
         let typesetDoc = toTypesetDocumentWithConfig config doc
-        Typeset.Render.PdfBuilder.buildFromDocumentWithOptionsAndImages shaper None Breaking.BuildLines.HangingPunctuationConfig.disabled typesetDoc fonts config.Images
+        Rbt.Typeset.Render.PdfBuilder.buildFromDocumentWithOptionsAndImages shaper None Breaking.BuildLines.HangingPunctuationConfig.disabled typesetDoc fonts config.Images

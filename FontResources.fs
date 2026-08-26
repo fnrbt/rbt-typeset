@@ -1,15 +1,15 @@
 /// Embedded font resources for Typeset
-namespace Typeset
+namespace Rbt.Typeset
 
 open System.Reflection
-open FsPdf
+open Rbt.Pdf
 
 /// Provides access to bundled TrueType fonts
 module FontResources =
     let private assembly = Assembly.GetExecutingAssembly()
 
     let private loadResource name =
-        let resourceName = $"Typeset.Fonts.{name}"
+        let resourceName = $"Rbt.Typeset.Fonts.{name}"
         use stream = assembly.GetManifestResourceStream(resourceName)
         if isNull stream then
             failwithf "Font resource '%s' not found. Available: %s"

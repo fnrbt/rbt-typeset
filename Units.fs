@@ -1,5 +1,5 @@
 /// Measurement units and dimension types for typesetting
-namespace Typeset
+namespace Rbt.Typeset
 
 open System.IO
 open System.IO.Compression

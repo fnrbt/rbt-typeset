@@ -3,14 +3,14 @@ module Program
 open System
 open System.Diagnostics
 open System.IO
-open Typeset
-open Typeset.Boxes
-open Typeset.Document
-open Typeset.Layout
-open Typeset.Pages
-open Typeset.Shaping
-open Typeset.Wire
-open Typeset.Wire.Codec
+open Rbt.Typeset
+open Rbt.Typeset.Boxes
+open Rbt.Typeset.Document
+open Rbt.Typeset.Layout
+open Rbt.Typeset.Pages
+open Rbt.Typeset.Shaping
+open Rbt.Typeset.Wire
+open Rbt.Typeset.Wire.Codec
 
 let private assertTrue message condition =
     if not condition then failwith message
@@ -25,10 +25,10 @@ let private assertThrows<'exn when 'exn :> exn> message action =
 let private pt = Length.ofPoints
 
 let private renderConfig () =
-    Typeset.Serialization.Fonts.builtinConfig ()
+    Rbt.Typeset.Serialization.Fonts.builtinConfig ()
 
 let private renderSerialized doc =
-    doc |> encode |> Typeset.Serialization.Binary.renderPdf (renderConfig ())
+    doc |> encode |> Rbt.Typeset.Serialization.Binary.renderPdf (renderConfig ())
 
 let private pdfTextPages (pdf: byte[]) =
     let pdfPath = Path.Combine(Path.GetTempPath(), $"typeset-{Guid.NewGuid():N}.pdf")
@@ -103,7 +103,7 @@ let private sampleDoc assets =
 let private canonicalAssetOrder () =
     let doc = sampleDoc [
         { Id = "z-font"; Kind = Font; Data = [| 9uy; 9uy |] }
-        { Id = "a-font-ref"; Kind = FontRef; Data = Typeset.Serialization.Fonts.referenceBytes "builtin:inter-regular" }
+        { Id = "a-font-ref"; Kind = FontRef; Data = Rbt.Typeset.Serialization.Fonts.referenceBytes "builtin:inter-regular" }
         { Id = "img-a"; Kind = Png; Data = [| 1uy; 2uy; 3uy |] }
     ]
     let bytes = encode doc
@@ -219,28 +219,28 @@ let private rendersInlineImageParagraph () =
             CroppedImageBlock ("img-a", ImageCrop.ofFractions 0.0 0.5 0.0 0.0, pt 28.0, pt 14.0)
         ]
     }
-    let decodedDoc = Typeset.Serialization.Binary.deserializeWithConfig (renderConfig ()) (encode doc)
+    let decodedDoc = Rbt.Typeset.Serialization.Binary.deserializeWithConfig (renderConfig ()) (encode doc)
     let hasInlineImages =
         decodedDoc.Elements
         |> List.exists (function
-            | Typeset.Document.RichParagraph (spans, _) ->
-                spans |> List.exists (function Typeset.Document.TextSpan.InlineImage _ | Typeset.Document.TextSpan.InlineCroppedImage _ -> true | _ -> false)
+            | Rbt.Typeset.Document.RichParagraph (spans, _) ->
+                spans |> List.exists (function Rbt.Typeset.Document.TextSpan.InlineImage _ | Rbt.Typeset.Document.TextSpan.InlineCroppedImage _ -> true | _ -> false)
             | _ -> false)
     assertTrue "Serialized inline image paragraph should decode as rich paragraph inline image spans" hasInlineImages
     let pdf = renderSerialized doc
     assertTrue "Serialized document renderer should preserve image-only paragraphs" (pdf.Length > 4 && pdf.[0..3] = [| byte '%'; byte 'P'; byte 'D'; byte 'F' |])
 
 let private lowersCroppedImagesToClippedPdfOps () =
-    let point value = value * 1.0<Typeset.pt>
-    let crop = Typeset.ImageCrop.create 0.25 0.10 0.25 0.20
-    let rect = Typeset.Drawing.Draw.rect (point 10.0) (point 20.0) (point 40.0) (point 30.0)
-    let ctx: Typeset.Drawing.Pdf.Context = { Fonts = Map.empty; Images = Map.ofList [ "img-a", "Im1" ] }
-    let ops = Typeset.Drawing.Pdf.toDrawOps ctx (Typeset.Drawing.DrawCommand.DrawCroppedImage ("img-a", crop, rect))
-    assertTrue "Cropped image should clip to destination rectangle" (ops |> List.exists (function FsPdf.Draw.DrawOp.ClipPath -> true | _ -> false))
-    assertTrue "Cropped image should draw the image object" (ops |> List.exists (function FsPdf.Draw.DrawOp.DrawXObject "Im1" -> true | _ -> false))
+    let point value = value * 1.0<Rbt.Typeset.pt>
+    let crop = Rbt.Typeset.ImageCrop.create 0.25 0.10 0.25 0.20
+    let rect = Rbt.Typeset.Drawing.Draw.rect (point 10.0) (point 20.0) (point 40.0) (point 30.0)
+    let ctx: Rbt.Typeset.Drawing.Pdf.Context = { Fonts = Map.empty; Images = Map.ofList [ "img-a", "Im1" ] }
+    let ops = Rbt.Typeset.Drawing.Pdf.toDrawOps ctx (Rbt.Typeset.Drawing.DrawCommand.DrawCroppedImage ("img-a", crop, rect))
+    assertTrue "Cropped image should clip to destination rectangle" (ops |> List.exists (function Rbt.Pdf.Draw.DrawOp.ClipPath -> true | _ -> false))
+    assertTrue "Cropped image should draw the image object" (ops |> List.exists (function Rbt.Pdf.Draw.DrawOp.DrawXObject "Im1" -> true | _ -> false))
     assertTrue "Cropped image should expand and offset the source image" (
         ops |> List.exists (function
-            | FsPdf.Draw.DrawOp.Transform (80.0, 0.0, 0.0, height, -10.0, y) -> abs (height - 42.857142857142854) < 0.0001 && abs (y - 11.428571428571429) < 0.0001
+            | Rbt.Pdf.Draw.DrawOp.Transform (80.0, 0.0, 0.0, height, -10.0, y) -> abs (height - 42.857142857142854) < 0.0001 && abs (y - 11.428571428571429) < 0.0001
             | _ -> false))
 
 let private rendersServerFontRef () =
@@ -248,7 +248,7 @@ let private rendersServerFontRef () =
     let doc = {
         Version = 26
         Page = Defaults.page
-        Assets = [ Typeset.Serialization.Fonts.assetForFace "Calibri-BoldItalic" |> Option.get ]
+        Assets = [ Rbt.Typeset.Serialization.Fonts.assetForFace "Calibri-BoldItalic" |> Option.get ]
         Blocks = [
             Paragraph {
                 Style = style
@@ -269,131 +269,131 @@ let private rendersServerFontRef () =
     assertTrue "Serialized document renderer should render server-resolved font refs" (pdf.Length > 4 && pdf.[0..3] = [| byte '%'; byte 'P'; byte 'D'; byte 'F' |])
 
 let private serializesDocumentModel () =
-    let noteStyle = { Typeset.Styles.DefaultStyles.body with SpaceBefore = 0.0<pt>; SpaceAfter = 0.0<pt> }
+    let noteStyle = { Rbt.Typeset.Styles.DefaultStyles.body with SpaceBefore = 0.0<pt>; SpaceAfter = 0.0<pt> }
     let doc = {
-        Typeset.Document.Document.empty with
-            PageTemplate = { Typeset.Pages.PageTemplate.defaults with Geometry = { Typeset.Pages.PageSize.letter with MarginTop = 36.0<pt>; MarginBottom = 36.0<pt> } }
+        Rbt.Typeset.Document.Document.empty with
+            PageTemplate = { Rbt.Typeset.Pages.PageTemplate.defaults with Geometry = { Rbt.Typeset.Pages.PageSize.letter with MarginTop = 36.0<pt>; MarginBottom = 36.0<pt> } }
             InitialRunningContent = [
-                { Target = Typeset.Boxes.RunningHeader; Distance = 18.0<pt>; Content = [Typeset.Document.RichParagraph ([Typeset.Document.TextSpan.Span ({ Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 10.0<pt> }, "Header page "); Typeset.Document.TextSpan.PageNumber ("1", { Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 10.0<pt> })], None)] }
+                { Target = Rbt.Typeset.Boxes.RunningHeader; Distance = 18.0<pt>; Content = [Rbt.Typeset.Document.RichParagraph ([Rbt.Typeset.Document.TextSpan.Span ({ Rbt.Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 10.0<pt> }, "Header page "); Rbt.Typeset.Document.TextSpan.PageNumber ("1", { Rbt.Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 10.0<pt> })], None)] }
             ]
             Elements = [
-                Typeset.Document.RichParagraph ([
-                    Typeset.Document.TextSpan.Span ({ Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 12.0<pt> }, "Serialized from the document model ")
-                    Typeset.Document.TextSpan.InlineImage ("img-a", 10.0<pt>, 10.0<pt>)
-                    Typeset.Document.TextSpan.InlineCroppedImage ("img-a", Typeset.ImageCrop.create 0.5 0.0 0.0 0.0, 5.0<pt>, 10.0<pt>)
-                    Typeset.Document.TextSpan.PageNumber ("1", { Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 12.0<pt> })
-                    Typeset.Document.TextSpan.PageCount ("1", { Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 12.0<pt> })
+                Rbt.Typeset.Document.RichParagraph ([
+                    Rbt.Typeset.Document.TextSpan.Span ({ Rbt.Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 12.0<pt> }, "Serialized from the document model ")
+                    Rbt.Typeset.Document.TextSpan.InlineImage ("img-a", 10.0<pt>, 10.0<pt>)
+                    Rbt.Typeset.Document.TextSpan.InlineCroppedImage ("img-a", Rbt.Typeset.ImageCrop.create 0.5 0.0 0.0 0.0, 5.0<pt>, 10.0<pt>)
+                    Rbt.Typeset.Document.TextSpan.PageNumber ("1", { Rbt.Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 12.0<pt> })
+                    Rbt.Typeset.Document.TextSpan.PageCount ("1", { Rbt.Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 12.0<pt> })
                 ], None)
-                Typeset.Document.Table {
+                Rbt.Typeset.Document.Table {
                     Columns = [{ Width = Fixed 120.0<pt>; Alignment = Breaking.RaggedRight }]
-                    HeaderRows = [{ Cells = [{ Content = [Typeset.Document.Paragraph ("Header", None)]; ColSpan = 1; RowSpan = 1; Style = None }]; MinHeight = None; CanSplit = true }]
-                    BodyRows = [{ Cells = [{ Content = [Typeset.Document.Paragraph ("Cell", None)]; ColSpan = 1; RowSpan = 1; Style = None }]; MinHeight = None; CanSplit = true }]
+                    HeaderRows = [{ Cells = [{ Content = [Rbt.Typeset.Document.Paragraph ("Header", None)]; ColSpan = 1; RowSpan = 1; Style = None }]; MinHeight = None; CanSplit = true }]
+                    BodyRows = [{ Cells = [{ Content = [Rbt.Typeset.Document.Paragraph ("Cell", None)]; ColSpan = 1; RowSpan = 1; Style = None }]; MinHeight = None; CanSplit = true }]
                     FooterRows = []
                     SpaceBefore = 4.0<pt>
                     SpaceAfter = 4.0<pt>
                 }
-                Typeset.Document.PageFootnote [Typeset.Document.Paragraph ("Document-model page-bottom note", Some noteStyle)]
-                Typeset.Document.PositionedBlock {
-                    Content = [Typeset.Document.Paragraph ("Neutral positioned block", None)]
-                    Reference = Typeset.Document.ContentBox
+                Rbt.Typeset.Document.PageFootnote [Rbt.Typeset.Document.Paragraph ("Document-model page-bottom note", Some noteStyle)]
+                Rbt.Typeset.Document.PositionedBlock {
+                    Content = [Rbt.Typeset.Document.Paragraph ("Neutral positioned block", None)]
+                    Reference = Rbt.Typeset.Document.ContentBox
                     OffsetX = 24.0<pt>
                     OffsetY = 36.0<pt>
                     Width = 120.0<pt>
                     Height = 48.0<pt>
-                    Flow = Typeset.Document.Overlay
+                    Flow = Rbt.Typeset.Document.Overlay
                     ZIndex = Some 2
                 }
             ]
     }
     let png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8/5+hnoEIwDiqkL4KAejfB/hZGqLkAAAAAElFTkSuQmCC")
-    let bytes = Typeset.Serialization.Binary.serializeWithAssets [{ Id = "img-a"; Kind = Typeset.Serialization.Binary.AssetKind.Png; Data = png }] doc
-    let decoded = Typeset.Serialization.Binary.deserializeWithConfig (renderConfig ()) bytes
-    assertTrue "Document serialization should decode to canonical document elements" (decoded.Elements |> List.exists (function Typeset.Document.PageFootnote _ -> true | _ -> false))
-    assertTrue "Document serialization should preserve initial running content" (decoded.InitialRunningContent |> List.exists (fun content -> content.Target = Typeset.Boxes.RunningHeader && content.Content.Length = 1))
-    assertTrue "Document serialization should preserve inline image spans" (decoded.Elements |> List.exists (function Typeset.Document.RichParagraph (spans, _) -> spans |> List.exists (function Typeset.Document.TextSpan.InlineImage _ -> true | _ -> false) | _ -> false))
-    assertTrue "Document serialization should preserve page field spans" (decoded.Elements |> List.exists (function Typeset.Document.RichParagraph (spans, _) -> spans |> List.exists (function Typeset.Document.TextSpan.PageNumber _ | Typeset.Document.TextSpan.PageCount _ -> true | _ -> false) | _ -> false))
-    assertTrue "Document serialization should preserve positioned blocks" (decoded.Elements |> List.exists (function Typeset.Document.PositionedBlock positioned -> positioned.Reference = Typeset.Document.PlacementReference.ContentBox && positioned.Width = 120.0<pt> && positioned.ZIndex = Some 2 | _ -> false))
-    let pdf = Typeset.Serialization.Binary.renderPdf (renderConfig ()) bytes
+    let bytes = Rbt.Typeset.Serialization.Binary.serializeWithAssets [{ Id = "img-a"; Kind = Rbt.Typeset.Serialization.Binary.AssetKind.Png; Data = png }] doc
+    let decoded = Rbt.Typeset.Serialization.Binary.deserializeWithConfig (renderConfig ()) bytes
+    assertTrue "Document serialization should decode to canonical document elements" (decoded.Elements |> List.exists (function Rbt.Typeset.Document.PageFootnote _ -> true | _ -> false))
+    assertTrue "Document serialization should preserve initial running content" (decoded.InitialRunningContent |> List.exists (fun content -> content.Target = Rbt.Typeset.Boxes.RunningHeader && content.Content.Length = 1))
+    assertTrue "Document serialization should preserve inline image spans" (decoded.Elements |> List.exists (function Rbt.Typeset.Document.RichParagraph (spans, _) -> spans |> List.exists (function Rbt.Typeset.Document.TextSpan.InlineImage _ -> true | _ -> false) | _ -> false))
+    assertTrue "Document serialization should preserve page field spans" (decoded.Elements |> List.exists (function Rbt.Typeset.Document.RichParagraph (spans, _) -> spans |> List.exists (function Rbt.Typeset.Document.TextSpan.PageNumber _ | Rbt.Typeset.Document.TextSpan.PageCount _ -> true | _ -> false) | _ -> false))
+    assertTrue "Document serialization should preserve positioned blocks" (decoded.Elements |> List.exists (function Rbt.Typeset.Document.PositionedBlock positioned -> positioned.Reference = Rbt.Typeset.Document.PlacementReference.ContentBox && positioned.Width = 120.0<pt> && positioned.ZIndex = Some 2 | _ -> false))
+    let pdf = Rbt.Typeset.Serialization.Binary.renderPdf (renderConfig ()) bytes
     assertTrue "Document serialization should render to PDF" (pdf.Length > 4 && pdf.[0..3] = [| byte '%'; byte 'P'; byte 'D'; byte 'F' |])
 
 let private serializesDocumentDrawingBlocks () =
     let doc = {
-        Typeset.Document.Document.empty with
+        Rbt.Typeset.Document.Document.empty with
             Elements = [
-                Typeset.Document.DrawingBlock (100.0<pt>, 50.0<pt>, [
-                    Typeset.Drawing.DrawCommand.FillRect (Typeset.Colors.red, Typeset.Drawing.Draw.rect 0.0<pt> 0.0<pt> 20.0<pt> 10.0<pt>)
-                    Typeset.Drawing.DrawCommand.DrawCroppedImage ("img-a", Typeset.ImageCrop.create 0.25 0.0 0.0 0.0, Typeset.Drawing.Draw.rect 25.0<pt> 0.0<pt> 20.0<pt> 10.0<pt>)
+                Rbt.Typeset.Document.DrawingBlock (100.0<pt>, 50.0<pt>, [
+                    Rbt.Typeset.Drawing.DrawCommand.FillRect (Rbt.Typeset.Colors.red, Rbt.Typeset.Drawing.Draw.rect 0.0<pt> 0.0<pt> 20.0<pt> 10.0<pt>)
+                    Rbt.Typeset.Drawing.DrawCommand.DrawCroppedImage ("img-a", Rbt.Typeset.ImageCrop.create 0.25 0.0 0.0 0.0, Rbt.Typeset.Drawing.Draw.rect 25.0<pt> 0.0<pt> 20.0<pt> 10.0<pt>)
                 ])
             ]
     }
-    let bytes = Typeset.Serialization.Binary.serialize doc
-    let decoded = Typeset.Serialization.Binary.deserialize bytes
-    assertTrue "Document serialization should preserve drawing blocks" (decoded.Elements |> List.exists (function Typeset.Document.DrawingBlock (_, _, commands) -> commands.Length = 2 | _ -> false))
+    let bytes = Rbt.Typeset.Serialization.Binary.serialize doc
+    let decoded = Rbt.Typeset.Serialization.Binary.deserialize bytes
+    assertTrue "Document serialization should preserve drawing blocks" (decoded.Elements |> List.exists (function Rbt.Typeset.Document.DrawingBlock (_, _, commands) -> commands.Length = 2 | _ -> false))
 
 let private serializesDocumentSections () =
-    let sectionGeometry = { Typeset.Pages.PageSize.letterLandscape with MarginTop = 30.0<pt>; MarginBottom = 42.0<pt> }
-    let spanStyle = { Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 10.0<pt> }
+    let sectionGeometry = { Rbt.Typeset.Pages.PageSize.letterLandscape with MarginTop = 30.0<pt>; MarginBottom = 42.0<pt> }
+    let spanStyle = { Rbt.Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 10.0<pt> }
     let doc = {
-        Typeset.Document.Document.empty with
+        Rbt.Typeset.Document.Document.empty with
             Sections = [
-                { PageTemplate = Typeset.Pages.PageTemplate.defaults; InitialRunningContent = []; PageNumberStart = None; Elements = [Typeset.Document.Paragraph ("First section", None)] }
+                { PageTemplate = Rbt.Typeset.Pages.PageTemplate.defaults; InitialRunningContent = []; PageNumberStart = None; Elements = [Rbt.Typeset.Document.Paragraph ("First section", None)] }
                 {
-                    PageTemplate = { Typeset.Pages.PageTemplate.defaults with Geometry = sectionGeometry }
+                    PageTemplate = { Rbt.Typeset.Pages.PageTemplate.defaults with Geometry = sectionGeometry }
                     InitialRunningContent = [
-                        { Target = Typeset.Boxes.RunningHeader; Distance = 18.0<pt>; Content = [Typeset.Document.RichParagraph ([Typeset.Document.TextSpan.Span (spanStyle, "Section header page "); Typeset.Document.TextSpan.PageNumber ("5", spanStyle)], None)] }
-                        { Target = Typeset.Boxes.RunningEvenPageHeader; Distance = 18.0<pt>; Content = [Typeset.Document.Paragraph ("Section even header", None)] }
+                        { Target = Rbt.Typeset.Boxes.RunningHeader; Distance = 18.0<pt>; Content = [Rbt.Typeset.Document.RichParagraph ([Rbt.Typeset.Document.TextSpan.Span (spanStyle, "Section header page "); Rbt.Typeset.Document.TextSpan.PageNumber ("5", spanStyle)], None)] }
+                        { Target = Rbt.Typeset.Boxes.RunningEvenPageHeader; Distance = 18.0<pt>; Content = [Rbt.Typeset.Document.Paragraph ("Section even header", None)] }
                     ]
                     PageNumberStart = Some 5
-                    Elements = [Typeset.Document.Paragraph ("Second section", None)]
+                    Elements = [Rbt.Typeset.Document.Paragraph ("Second section", None)]
                 }
             ]
     }
-    let decoded = Typeset.Serialization.Binary.serialize doc |> Typeset.Serialization.Binary.deserialize
+    let decoded = Rbt.Typeset.Serialization.Binary.serialize doc |> Rbt.Typeset.Serialization.Binary.deserialize
     assertTrue "Section serialization should preserve explicit sections" (decoded.Sections.Length = 2)
     assertTrue "Section serialization should preserve following page geometry" (decoded.Sections.[1].PageTemplate.Geometry.Width = sectionGeometry.Width && decoded.Sections.[1].PageTemplate.Geometry.MarginBottom = sectionGeometry.MarginBottom)
     assertTrue "Section serialization should preserve page number restart" (decoded.Sections.[1].PageNumberStart = Some 5)
-    assertTrue "Section serialization should preserve section running content" (decoded.Sections.[1].InitialRunningContent |> List.exists (fun content -> content.Target = Typeset.Boxes.RunningHeader && content.Distance = 18.0<pt> && content.Content.Length = 1))
-    assertTrue "Section serialization should preserve section even running content" (decoded.Sections.[1].InitialRunningContent |> List.exists (fun content -> content.Target = Typeset.Boxes.RunningEvenPageHeader && content.Content.Length = 1))
-    let pdf = Typeset.Serialization.Binary.renderPdf (renderConfig ()) (Typeset.Serialization.Binary.serialize doc)
+    assertTrue "Section serialization should preserve section running content" (decoded.Sections.[1].InitialRunningContent |> List.exists (fun content -> content.Target = Rbt.Typeset.Boxes.RunningHeader && content.Distance = 18.0<pt> && content.Content.Length = 1))
+    assertTrue "Section serialization should preserve section even running content" (decoded.Sections.[1].InitialRunningContent |> List.exists (fun content -> content.Target = Rbt.Typeset.Boxes.RunningEvenPageHeader && content.Content.Length = 1))
+    let pdf = Rbt.Typeset.Serialization.Binary.renderPdf (renderConfig ()) (Rbt.Typeset.Serialization.Binary.serialize doc)
     assertTrue "Section running content should render from structural sections" (pdf.Length > 4 && pdf.[0..3] = [| byte '%'; byte 'P'; byte 'D'; byte 'F' |])
 
 let private rendersStructuralSectionRunningContentText () =
-    let spanStyle = { Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 10.0<pt> }
-    let header text = [Typeset.Document.RichParagraph ([Typeset.Document.TextSpan.Span (spanStyle, text)], None)]
+    let spanStyle = { Rbt.Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 10.0<pt> }
+    let header text = [Rbt.Typeset.Document.RichParagraph ([Rbt.Typeset.Document.TextSpan.Span (spanStyle, text)], None)]
     let doc = {
-        Typeset.Document.Document.empty with
-            PageTemplate = { Typeset.Pages.PageTemplate.defaults with Geometry = { Typeset.Pages.PageTemplate.defaults.Geometry with MarginTop = 54.0<pt>; MarginBottom = 54.0<pt> } }
+        Rbt.Typeset.Document.Document.empty with
+            PageTemplate = { Rbt.Typeset.Pages.PageTemplate.defaults with Geometry = { Rbt.Typeset.Pages.PageTemplate.defaults.Geometry with MarginTop = 54.0<pt>; MarginBottom = 54.0<pt> } }
             Sections = [
                 {
-                    PageTemplate = { Typeset.Pages.PageTemplate.defaults with Geometry = { Typeset.Pages.PageTemplate.defaults.Geometry with MarginTop = 54.0<pt>; MarginBottom = 54.0<pt> } }
-                    InitialRunningContent = [{ Target = Typeset.Boxes.RunningHeader; Distance = 18.0<pt>; Content = header "S1 STRUCTURAL HEADER" }]
+                    PageTemplate = { Rbt.Typeset.Pages.PageTemplate.defaults with Geometry = { Rbt.Typeset.Pages.PageTemplate.defaults.Geometry with MarginTop = 54.0<pt>; MarginBottom = 54.0<pt> } }
+                    InitialRunningContent = [{ Target = Rbt.Typeset.Boxes.RunningHeader; Distance = 18.0<pt>; Content = header "S1 STRUCTURAL HEADER" }]
                     PageNumberStart = None
-                    Elements = [Typeset.Document.Paragraph ("Section one body", None)]
+                    Elements = [Rbt.Typeset.Document.Paragraph ("Section one body", None)]
                 }
                 {
-                    PageTemplate = { Typeset.Pages.PageTemplate.defaults with Geometry = { Typeset.Pages.PageTemplate.defaults.Geometry with MarginTop = 54.0<pt>; MarginBottom = 54.0<pt> } }
-                    InitialRunningContent = [{ Target = Typeset.Boxes.RunningHeader; Distance = 18.0<pt>; Content = header "S2 STRUCTURAL HEADER" }]
+                    PageTemplate = { Rbt.Typeset.Pages.PageTemplate.defaults with Geometry = { Rbt.Typeset.Pages.PageTemplate.defaults.Geometry with MarginTop = 54.0<pt>; MarginBottom = 54.0<pt> } }
+                    InitialRunningContent = [{ Target = Rbt.Typeset.Boxes.RunningHeader; Distance = 18.0<pt>; Content = header "S2 STRUCTURAL HEADER" }]
                     PageNumberStart = None
-                    Elements = [Typeset.Document.Paragraph ("Section two body", None)]
+                    Elements = [Rbt.Typeset.Document.Paragraph ("Section two body", None)]
                 }
             ]
     }
-    let pdf = Typeset.Serialization.Binary.renderPdf (renderConfig ()) (Typeset.Serialization.Binary.serialize doc)
+    let pdf = Rbt.Typeset.Serialization.Binary.renderPdf (renderConfig ()) (Rbt.Typeset.Serialization.Binary.serialize doc)
     let pages = pdfTextPages pdf
     assertTrue "Structural section running content should render page one header text" (pages.Length >= 2 && pages.[0].Contains("S1 STRUCTURAL HEADER"))
     assertTrue "Structural section running content should render section two header text" (pages.Length >= 3 && pages.[1].Contains("S2 STRUCTURAL HEADER"))
     assertTrue "Section two should not keep the section one header" (not (pages.[1].Contains("S1 STRUCTURAL HEADER")))
 
 let private rendersInitialRunningContentFromDocumentModel () =
-    let spanStyle = { Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 10.0<pt> }
+    let spanStyle = { Rbt.Typeset.Document.SpanStyle.plain with FontName = Some "Inter"; FontSize = Some 10.0<pt> }
     let doc = {
-        Typeset.Document.Document.empty with
+        Rbt.Typeset.Document.Document.empty with
             InitialRunningContent = [
-                { Target = Typeset.Boxes.RunningFooter; Distance = 18.0<pt>; Content = [Typeset.Document.RichParagraph ([Typeset.Document.TextSpan.Span (spanStyle, "Page "); Typeset.Document.TextSpan.PageNumber ("1", spanStyle); Typeset.Document.TextSpan.Span (spanStyle, " of "); Typeset.Document.TextSpan.PageCount ("1", spanStyle)], None)] }
+                { Target = Rbt.Typeset.Boxes.RunningFooter; Distance = 18.0<pt>; Content = [Rbt.Typeset.Document.RichParagraph ([Rbt.Typeset.Document.TextSpan.Span (spanStyle, "Page "); Rbt.Typeset.Document.TextSpan.PageNumber ("1", spanStyle); Rbt.Typeset.Document.TextSpan.Span (spanStyle, " of "); Rbt.Typeset.Document.TextSpan.PageCount ("1", spanStyle)], None)] }
             ]
-            Elements = [Typeset.Document.Paragraph ("Document model running content render", None)]
+            Elements = [Rbt.Typeset.Document.Paragraph ("Document model running content render", None)]
     }
-    let pdf = Typeset.Typeset.render (renderConfig ()) doc
+    let pdf = Rbt.Typeset.Typeset.render (renderConfig ()) doc
     assertTrue "Document-model initial running content should render to PDF" (pdf.Length > 4 && pdf.[0..3] = [| byte '%'; byte 'P'; byte 'D'; byte 'F' |])
 
 let private positionedExcludeFlowReservesSpace () =
@@ -402,7 +402,7 @@ let private positionedExcludeFlowReservesSpace () =
             Elements = [
                 Element.PositionedBlock {
                     Content = [Element.Raw [Box.Kern 1.0<pt>]]
-                    Reference = Typeset.Document.PlacementReference.ContentBox
+                    Reference = Rbt.Typeset.Document.PlacementReference.ContentBox
                     OffsetX = 0.0<pt>
                     OffsetY = 0.0<pt>
                     Width = 80.0<pt>
@@ -412,8 +412,8 @@ let private positionedExcludeFlowReservesSpace () =
                 }
             ] }
     let shaper = NativeShaper.fromFonts Map.empty
-    let overlayItems = Layout.layoutDocument shaper (doc Typeset.Document.FlowBehavior.Overlay)
-    let excludeItems = Layout.layoutDocument shaper (doc (Typeset.Document.FlowBehavior.ExcludeFlow (Typeset.Document.WrapLeft, Typeset.Styles.Padding.create 4.0<pt> 0.0<pt> 6.0<pt> 0.0<pt>)))
+    let overlayItems = Layout.layoutDocument shaper (doc Rbt.Typeset.Document.FlowBehavior.Overlay)
+    let excludeItems = Layout.layoutDocument shaper (doc (Rbt.Typeset.Document.FlowBehavior.ExcludeFlow (Rbt.Typeset.Document.WrapLeft, Rbt.Typeset.Styles.Padding.create 4.0<pt> 0.0<pt> 6.0<pt> 0.0<pt>)))
     assertTrue "Overlay positioned content should not reserve flow height" (overlayItems |> List.sumBy VItem.height = 0.0<pt>)
     assertTrue "ExcludeFlow positioned content should reserve generic exclusion height" (excludeItems |> List.sumBy VItem.height = 40.0<pt>)
 
@@ -565,16 +565,16 @@ let private pageFootnotesReserveBottomSpace () =
     assertTrue "Second page should contain following body item" (pages.[1].Content |> List.exists (fun positioned -> obj.ReferenceEquals(positioned.Box, bodyB)))
 
 let private positionedZIndexOrdersPageContent () =
-    let low: Typeset.Boxes.Box = Typeset.Boxes.Box.VBox ([VItemBox (Typeset.Boxes.Box.Kern 1.0<pt>)], 10.0<pt>, 10.0<pt>, 0.0<pt>)
-    let normal: Typeset.Boxes.Box = Typeset.Boxes.Box.VBox ([VItemBox (Typeset.Boxes.Box.Kern 2.0<pt>)], 10.0<pt>, 10.0<pt>, 0.0<pt>)
-    let high: Typeset.Boxes.Box = Typeset.Boxes.Box.VBox ([VItemBox (Typeset.Boxes.Box.Kern 3.0<pt>)], 10.0<pt>, 10.0<pt>, 0.0<pt>)
+    let low: Rbt.Typeset.Boxes.Box = Rbt.Typeset.Boxes.Box.VBox ([VItemBox (Rbt.Typeset.Boxes.Box.Kern 1.0<pt>)], 10.0<pt>, 10.0<pt>, 0.0<pt>)
+    let normal: Rbt.Typeset.Boxes.Box = Rbt.Typeset.Boxes.Box.VBox ([VItemBox (Rbt.Typeset.Boxes.Box.Kern 2.0<pt>)], 10.0<pt>, 10.0<pt>, 0.0<pt>)
+    let high: Rbt.Typeset.Boxes.Box = Rbt.Typeset.Boxes.Box.VBox ([VItemBox (Rbt.Typeset.Boxes.Box.Kern 3.0<pt>)], 10.0<pt>, 10.0<pt>, 0.0<pt>)
     let template = { PageTemplate.defaults with Geometry = { PageTemplate.defaults.Geometry with Height = 100.0<pt>; MarginTop = 0.0<pt>; MarginBottom = 0.0<pt> } }
     let pages = PageBreaker.breakPages { PageBreakParams.defaults with Template = template } [
         VItemPlaced (high, 0.0<pt>, 0.0<pt>, Some 10)
         VItemPlaced (normal, 0.0<pt>, 0.0<pt>, None)
         VItemPlaced (low, 0.0<pt>, 0.0<pt>, Some -1)
     ]
-    let ordered: Typeset.Boxes.Box list = pages.Head.Content |> List.map (fun positioned -> positioned.Box)
+    let ordered: Rbt.Typeset.Boxes.Box list = pages.Head.Content |> List.map (fun positioned -> positioned.Box)
     assertTrue "Positioned content should paint from lower z-index to higher z-index" (ordered.Length = 3 && obj.ReferenceEquals(ordered.[0], low) && obj.ReferenceEquals(ordered.[1], normal) && obj.ReferenceEquals(ordered.[2], high))
 
 [<EntryPoint>]

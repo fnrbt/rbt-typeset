@@ -1,5 +1,5 @@
 /// Liang's hyphenation algorithm implementation
-namespace Typeset.Hyphenation
+namespace Rbt.Typeset.Hyphenation
 
 open System.Collections.Generic
 
@@ -89,18 +89,18 @@ module EnglishPatterns =
 
 /// IHyphenator implementation using Liang's algorithm
 type LiangHyphenator(patterns: HyphenationPatterns) =
-    interface Typeset.Breaking.IHyphenator with
+    interface Rbt.Typeset.Breaking.IHyphenator with
         member _.Hyphenate word = Liang.hyphenate patterns word
 
 module Hyphenator =
     /// Create an English hyphenator
-    let english () : Typeset.Breaking.IHyphenator =
+    let english () : Rbt.Typeset.Breaking.IHyphenator =
         LiangHyphenator(EnglishPatterns.defaults) :> _
 
     /// Create a hyphenator from custom patterns
-    let fromPatterns (patterns: HyphenationPatterns) : Typeset.Breaking.IHyphenator =
+    let fromPatterns (patterns: HyphenationPatterns) : Rbt.Typeset.Breaking.IHyphenator =
         LiangHyphenator(patterns) :> _
 
     /// No hyphenation
-    let none () : Typeset.Breaking.IHyphenator =
-        Typeset.Breaking.NoHyphenation() :> _
+    let none () : Rbt.Typeset.Breaking.IHyphenator =
+        Rbt.Typeset.Breaking.NoHyphenation() :> _

@@ -1,8 +1,8 @@
 /// TeX-inspired box model for typesetting
-namespace Typeset.Boxes
+namespace Rbt.Typeset.Boxes
 
-open Typeset
-open Typeset.Shaping
+open Rbt.Typeset
+open Rbt.Typeset.Shaping
 
 /// Glue represents stretchable/shrinkable space
 type Glue = {
@@ -63,6 +63,11 @@ type Content =
     | Image of name: string
     | CroppedImage of name: string * crop: ImageCrop
 
+type CellVerticalAlign =
+    | CellTop
+    | CellMiddle
+    | CellBottom
+
 /// Box types
 [<RequireQualifiedAccess>]
 type Box =
@@ -71,7 +76,7 @@ type Box =
     | Content of content: Content * width: float<pt> * height: float<pt> * depth: float<pt>
     | Kern of width: float<pt>
     /// A styled cell (for tables) with optional background and borders
-    | Cell of content: Box * background: Color option * borderTop: BorderStyle option * borderRight: BorderStyle option * borderBottom: BorderStyle option * borderLeft: BorderStyle option * paddingLeft: float<pt> * paddingRight: float<pt>
+    | Cell of content: Box * background: Color option * borderTop: BorderStyle option * borderRight: BorderStyle option * borderBottom: BorderStyle option * borderLeft: BorderStyle option * paddingLeft: float<pt> * paddingRight: float<pt> * verticalAlign: CellVerticalAlign
     /// Rotated content (angle in degrees, counterclockwise)
     | Rotated of content: Box * angle: float
 
@@ -187,7 +192,7 @@ module Box =
         | Box.VBox (_, w, _, _) -> w
         | Box.Content (_, w, _, _) -> w
         | Box.Kern w -> w
-        | Box.Cell (content, _, _, _, _, _, _, _) -> width content
+        | Box.Cell (content, _, _, _, _, _, _, _, _) -> width content
         | Box.Rotated (content, angle) ->
             let (w, _) = rotatedBounds (width content) (height content + depth content) angle
             w
@@ -197,7 +202,7 @@ module Box =
         | Box.VBox (_, _, h, _) -> h
         | Box.Content (_, _, h, _) -> h
         | Box.Kern _ -> 0.0<pt>
-        | Box.Cell (content, _, _, _, _, _, _, _) -> height content
+        | Box.Cell (content, _, _, _, _, _, _, _, _) -> height content
         | Box.Rotated (content, angle) ->
             let (_, h) = rotatedBounds (width content) (height content + depth content) angle
             h
@@ -207,7 +212,7 @@ module Box =
         | Box.VBox (_, _, _, d) -> d
         | Box.Content (_, _, _, d) -> d
         | Box.Kern _ -> 0.0<pt>
-        | Box.Cell (content, _, _, _, _, _, _, _) -> depth content
+        | Box.Cell (content, _, _, _, _, _, _, _, _) -> depth content
         | Box.Rotated _ -> 0.0<pt>  // Rotated boxes have no depth (all in height)
 
     let totalHeight box = height box + depth box
@@ -232,7 +237,11 @@ module Box =
 
     /// Create a styled cell with background color and borders
     let cell (background: Color option) (borderTop: BorderStyle option) (borderRight: BorderStyle option) (borderBottom: BorderStyle option) (borderLeft: BorderStyle option) (paddingLeft: float<pt>) (paddingRight: float<pt>) (content: Box) : Box =
-        Box.Cell (content, background, borderTop, borderRight, borderBottom, borderLeft, paddingLeft, paddingRight)
+        Box.Cell (content, background, borderTop, borderRight, borderBottom, borderLeft, paddingLeft, paddingRight, CellTop)
+
+    /// Create a styled cell with an explicit vertical alignment
+    let cellWithVerticalAlign (verticalAlign: CellVerticalAlign) (background: Color option) (borderTop: BorderStyle option) (borderRight: BorderStyle option) (borderBottom: BorderStyle option) (borderLeft: BorderStyle option) (paddingLeft: float<pt>) (paddingRight: float<pt>) (content: Box) : Box =
+        Box.Cell (content, background, borderTop, borderRight, borderBottom, borderLeft, paddingLeft, paddingRight, verticalAlign)
 
     /// Create a rotated box (angle in degrees, counterclockwise)
     let rotated (angle: float) (content: Box) : Box =

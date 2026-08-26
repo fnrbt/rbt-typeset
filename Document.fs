@@ -1,9 +1,9 @@
 /// High-level document DSL for typesetting
-namespace Typeset.Document
+namespace Rbt.Typeset.Document
 
-open Typeset
-open Typeset.Styles
-open Typeset.Pages
+open Rbt.Typeset
+open Rbt.Typeset.Styles
+open Rbt.Typeset.Pages
 
 /// A list item (can be simple text or nested elements)
 type ListItem =

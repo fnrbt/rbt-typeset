@@ -1,8 +1,8 @@
 /// Page layout and breaking
-namespace Typeset.Pages
+namespace Rbt.Typeset.Pages
 
-open Typeset
-open Typeset.Boxes
+open Rbt.Typeset
+open Rbt.Typeset.Boxes
 
 /// Page geometry
 type PageGeometry = {
@@ -119,7 +119,7 @@ module PageTemplate =
 
 /// Running content helpers
 module RunningContent =
-    open Typeset.Shaping
+    open Rbt.Typeset.Shaping
 
     /// Create a simple text-based running content (centered)
     let text (shaper: IShaper) (fontName: string) (fontSize: float<pt>) (width: float<pt>) (getText: int -> int -> string) : RunningContent =

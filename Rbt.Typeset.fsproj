@@ -14,6 +14,7 @@
     <Compile Include="Shaping.fs" />
     <Compile Include="FsPdfShaper.fs" />
     <Compile Include="NativeShaper.fs" />
+    <Compile Include="BorderGrid.fs" />
     <Compile Include="Boxes.fs" />
     <Compile Include="BoxBuilder.fs" />
     <Compile Include="LineBreaking.fs" />
@@ -29,13 +30,13 @@
     <Compile Include="Core.fs" />
     <Compile Include="Render.fs" />
     <Compile Include="FontResources.fs" />
-    <Compile Include="Typeset.fs" />
+    <Compile Include="Rbt.Typeset.fs" />
     <Compile Include="DocumentPayloadFonts.fs" />
     <Compile Include="DocumentPayloadAdapter.fs" />
     <Compile Include="Serialization.fs" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="../pdf/FsPdf.fsproj" />
-    <ProjectReference Include="../shaper/Shaper.fsproj" />
+    <ProjectReference Include="../rbt-pdf/Rbt.Pdf.fsproj" />
+    <ProjectReference Include="../rbt-text/shaper/Rbt.Shaper.fsproj" />
   </ItemGroup>
 </Project>

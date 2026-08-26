@@ -1,9 +1,9 @@
 /// FsPdf-based text shaper implementation
 /// Provides kerning-aware text shaping using FsPdf's TrueType parsing
-namespace Typeset.Shaping
+namespace Rbt.Typeset.Shaping
 
-open Typeset
-open FsPdf
+open Rbt.Typeset
+open Rbt.Pdf
 
 /// FsPdf-based shaper using TrueType font data
 /// Supports kerning pairs from GPOS table

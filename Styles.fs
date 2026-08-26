@@ -1,23 +1,23 @@
 /// Style system for typesetting
-namespace Typeset.Styles
+namespace Rbt.Typeset.Styles
 
-open Typeset
-open Typeset.Breaking
+open Rbt.Typeset
+open Rbt.Typeset.Breaking
 
 // Re-export Color and BorderStyle from Units for convenience
-type Color = Typeset.Color
-type BorderStyle = Typeset.BorderStyle
+type Color = Rbt.Typeset.Color
+type BorderStyle = Rbt.Typeset.BorderStyle
 
 /// Re-export common colors
 module Colors =
-    let black = Typeset.Colors.black
-    let white = Typeset.Colors.white
-    let red = Typeset.Colors.red
-    let green = Typeset.Colors.green
-    let blue = Typeset.Colors.blue
-    let gray = Typeset.Colors.gray
-    let rgb = Typeset.Colors.rgb
-    let hex = Typeset.Colors.hex
+    let black = Rbt.Typeset.Colors.black
+    let white = Rbt.Typeset.Colors.white
+    let red = Rbt.Typeset.Colors.red
+    let green = Rbt.Typeset.Colors.green
+    let blue = Rbt.Typeset.Colors.blue
+    let gray = Rbt.Typeset.Colors.gray
+    let rgb = Rbt.Typeset.Colors.rgb
+    let hex = Rbt.Typeset.Colors.hex
 
 /// Text style properties
 type TextStyle = {

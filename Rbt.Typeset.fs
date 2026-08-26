@@ -1,15 +1,15 @@
 /// Main API for the typesetting library
-namespace Typeset
+namespace Rbt.Typeset
 
-open Typeset.Shaping
-open Typeset.Boxes
-open Typeset.Breaking
-open Typeset.Pages
-open Typeset.Styles
-open Typeset.Document
-open Typeset.Render
-open Typeset.Hyphenation
-open FsPdf
+open Rbt.Typeset.Shaping
+open Rbt.Typeset.Boxes
+open Rbt.Typeset.Breaking
+open Rbt.Typeset.Pages
+open Rbt.Typeset.Styles
+open Rbt.Typeset.Document
+open Rbt.Typeset.Render
+open Rbt.Typeset.Hyphenation
+open Rbt.Pdf
 
 /// Main typesetting API
 module Typeset =
@@ -61,15 +61,15 @@ module Typeset =
             | FontBytes bytes -> Font.parseTrueType bytes)
 
     /// Load fonts for native shaper
-    let private loadFontsNative (config: Config) : Map<string, global.Shaper.Shaper.ParsedFont> =
+    let private loadFontsNative (config: Config) : Map<string, global.Rbt.Shaper.Shaper.ParsedFont> =
         config.Fonts
         |> Map.map (fun _ source ->
             match source with
             | FontPath path ->
                 let data = System.IO.File.ReadAllBytes path
-                global.Shaper.Shaper.parseFont data
+                global.Rbt.Shaper.Shaper.parseFont data
             | FontBytes bytes ->
-                global.Shaper.Shaper.parseFont bytes)
+                global.Rbt.Shaper.Shaper.parseFont bytes)
 
     /// Create a shaper from configuration
     let private createShaper (config: Config) : IShaper * Map<string, Font.TrueTypeFont> =
@@ -182,7 +182,7 @@ module Examples =
     let simpleDocument () =
         document {
             h1 "Hello, World!"
-            paragraph "This is a simple document created with Typeset."
+            paragraph "This is a simple document created with Rbt.Typeset."
             paragraph "It demonstrates the basic typesetting capabilities."
         }
 

@@ -1,5 +1,5 @@
 /// Deterministic binary serialization format for Typeset document payloads.
-namespace Typeset.Wire
+namespace Rbt.Typeset.Wire
 
 open System
 open System.IO

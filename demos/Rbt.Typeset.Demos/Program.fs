@@ -1,13 +1,13 @@
 open System
 open System.IO
-open Typeset
-open Typeset.Document
-open Typeset.Styles
-open Typeset.Drawing
-open Typeset.Drawing.Draw
+open Rbt.Typeset
+open Rbt.Typeset.Document
+open Rbt.Typeset.Styles
+open Rbt.Typeset.Drawing
+open Rbt.Typeset.Drawing.Draw
 
 let rec findRepoRoot dir =
-    if Directory.Exists(Path.Combine(dir, "Fonts")) && File.Exists(Path.Combine(dir, "Typeset.fsproj")) then dir
+    if Directory.Exists(Path.Combine(dir, "Fonts")) && File.Exists(Path.Combine(dir, "Rbt.Typeset.fsproj")) then dir
     else
         let parent = Directory.GetParent(dir)
         if isNull parent then failwith "Could not find typeset repository root"
@@ -20,12 +20,12 @@ Directory.CreateDirectory(outputDir) |> ignore
 let fontBytes name = File.ReadAllBytes(Path.Combine(repoRoot, "Fonts", name))
 
 let config = {
-    Typeset.Typeset.defaultConfig with
+    Rbt.Typeset.Typeset.defaultConfig with
         Fonts = Map.ofList [
-            "Helvetica", Typeset.Typeset.FontBytes (fontBytes "Inter-Regular.ttf")
-            "Helvetica-Bold", Typeset.Typeset.FontBytes (fontBytes "Inter-Bold.ttf")
-            "Helvetica-Italic", Typeset.Typeset.FontBytes (fontBytes "Inter-Italic.ttf")
-            "Helvetica-BoldItalic", Typeset.Typeset.FontBytes (fontBytes "Inter-BoldItalic.ttf")
+            "Helvetica", Rbt.Typeset.Typeset.FontBytes (fontBytes "Inter-Regular.ttf")
+            "Helvetica-Bold", Rbt.Typeset.Typeset.FontBytes (fontBytes "Inter-Bold.ttf")
+            "Helvetica-Italic", Rbt.Typeset.Typeset.FontBytes (fontBytes "Inter-Italic.ttf")
+            "Helvetica-BoldItalic", Rbt.Typeset.Typeset.FontBytes (fontBytes "Inter-BoldItalic.ttf")
         ]
 }
 
@@ -73,10 +73,10 @@ let tableDemo () =
               Table.column (Dim.pct 24.0) Breaking.RaggedRight
               Table.column (Dim.pct 24.0) Breaking.RaggedRight
               Table.column (Dim.pct 24.0) Breaking.RaggedRight ]
-            [[ header "Feature"; header "Solid"; header "Colored"; header "PDF lowered" ]]
-            [ [ cell (bodyStyle paleBlue blue) "Cell background"; cell (bodyStyle paleGreen green) "Yes"; cell (bodyStyle paleBlue blue) "Yes"; cell (bodyStyle paleGreen green) "Drawing IR" ]
-              [ cell (bodyStyle paleGreen green) "Cell border"; cell (bodyStyle paleBlue blue) "1.5 pt"; cell (bodyStyle (Colors.hex 0xFEF3C7) gold) "Gold"; cell (bodyStyle paleBlue blue) "PDF backend" ]
-              [ cell (bodyStyle paleBlue blue) "Header border"; cell (bodyStyle paleGreen green) "2 pt"; cell (bodyStyle (Colors.hex 0xFEE2E2) red) "Red"; cell (bodyStyle paleGreen green) "Shared commands" ] ]
+            [ Table.row [ header "Feature"; header "Solid"; header "Colored"; header "PDF lowered" ] ]
+            [ Table.row [ cell (bodyStyle paleBlue blue) "Cell background"; cell (bodyStyle paleGreen green) "Yes"; cell (bodyStyle paleBlue blue) "Yes"; cell (bodyStyle paleGreen green) "Drawing IR" ]
+              Table.row [ cell (bodyStyle paleGreen green) "Cell border"; cell (bodyStyle paleBlue blue) "1.5 pt"; cell (bodyStyle (Colors.hex 0xFEF3C7) gold) "Gold"; cell (bodyStyle paleBlue blue) "PDF backend" ]
+              Table.row [ cell (bodyStyle paleBlue blue) "Header border"; cell (bodyStyle paleGreen green) "2 pt"; cell (bodyStyle (Colors.hex 0xFEE2E2) red) "Red"; cell (bodyStyle paleGreen green) "Shared commands" ] ]
 
     let noteStyle =
         ContainerStyle.empty
@@ -95,15 +95,15 @@ let tableDemo () =
     let doc = {
         Document.empty with
             Title = Some "Typeset styled table demo"
-            Author = Some "Typeset.Demos"
+            Author = Some "Rbt.Typeset.Demos"
             Elements = elements
     }
 
-    let bytes = Typeset.Typeset.render config doc
+    let bytes = Rbt.Typeset.Typeset.render config doc
     File.WriteAllBytes(Path.Combine(outputDir, "styled-table-demo.pdf"), bytes)
 
 let drawingDemo () =
-    let ctx : Typeset.Drawing.Pdf.Context = {
+    let ctx : Rbt.Typeset.Drawing.Pdf.Context = {
         Fonts = Map.empty
         Images = Map.empty
     }
@@ -147,10 +147,10 @@ let drawingDemo () =
         RestoreState
     ]
 
-    let ops = Typeset.Drawing.Pdf.toDrawOpList ctx commands
-    let builder = FsPdf.Doc.create ()
-    FsPdf.Doc.addPage builder (595.0, 842.0) [] [] ops |> ignore
-    File.WriteAllBytes(Path.Combine(outputDir, "drawing-primitives-demo.pdf"), FsPdf.Doc.toBytes builder)
+    let ops = Rbt.Typeset.Drawing.Pdf.toDrawOpList ctx commands
+    let builder = Rbt.Pdf.Doc.create ()
+    Rbt.Pdf.Doc.addPage builder (595.0, 842.0) [] [] ops |> ignore
+    File.WriteAllBytes(Path.Combine(outputDir, "drawing-primitives-demo.pdf"), Rbt.Pdf.Doc.toBytes builder)
 
 tableDemo ()
 drawingDemo ()
