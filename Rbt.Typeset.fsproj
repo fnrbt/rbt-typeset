@@ -41,6 +41,6 @@
   <ItemGroup>
     <PackageReference Include="Rbt.Pdf" Version="0.1.1" />
     <PackageReference Include="Rbt.Shaper" Version="0.1.1" />
-    <PackageReference Include="Rbt.Sexp" Version="0.1.0" />
+    <PackageReference Include="Rbt.Sexp" Version="0.1.1" />
   </ItemGroup>
 </Project>
