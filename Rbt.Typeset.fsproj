@@ -39,8 +39,8 @@
     <Compile Include="MarkupConvert.fs" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="../rbt-pdf/Rbt.Pdf/Rbt.Pdf.fsproj" />
-    <ProjectReference Include="../rbt-text/shaper/Rbt.Shaper.fsproj" />
+    <PackageReference Include="Rbt.Pdf" Version="0.1.1" />
+    <PackageReference Include="Rbt.Shaper" Version="0.1.1" />
     <PackageReference Include="Rbt.Sexp" Version="0.1.0" />
   </ItemGroup>
 </Project>
