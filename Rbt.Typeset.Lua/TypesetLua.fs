@@ -122,10 +122,15 @@ module TypesetLua =
         state.SetGlobal("typeset", tableVal table)
         table
 
-    /// Run a script with `typeset` installed and burn its result into a node.
-    let evaluate (script: string) : Node =
+    /// Run a script with `typeset` installed and burn its result into a node. `setup` lets
+    /// the host add its own globals (for example a template `module` loader) first.
+    let evaluateWith (setup: Rbt.Lua.Lua -> unit) (script: string) : Node =
         let state = Rbt.Lua.Lua()
         install state |> ignore
+        setup state
         let results = state.DoString(script, "=document")
         if results.Length = 0 then fail "script" "script must return typeset.doc{...}"
         toNode results.[0]
+
+    /// Run a script with `typeset` installed and burn its result into a node.
+    let evaluate (script: string) : Node = evaluateWith ignore script

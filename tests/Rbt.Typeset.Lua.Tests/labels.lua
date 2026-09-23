@@ -1,5 +1,5 @@
 -- Address labels on Avery 48860 (same template as 5160: 30 per sheet, 1" x 2-5/8").
-local T = typeset
+local labels = module("labels")
 
 local addresses = {
   { "SCOTT SCHULER POOL SERVICE", "8080 Hickam Ave.", "Las Vegas NV 89129" },
@@ -7,7 +7,7 @@ local addresses = {
   "New Meadows Realty\n2404 Santa Clara Dr\nLas Vegas, NV 89104",
 }
 
-return T.label_sheet {
+return labels.sheet {
   stock = "Avery 48860",
   items = addresses,
   outline = OUTLINE,
