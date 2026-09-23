@@ -36,7 +36,7 @@
     <Compile Include="Serialization.fs" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="../rbt-pdf/Rbt.Pdf.fsproj" />
+    <ProjectReference Include="../rbt-pdf/Rbt.Pdf/Rbt.Pdf.fsproj" />
     <ProjectReference Include="../rbt-text/shaper/Rbt.Shaper.fsproj" />
   </ItemGroup>
 </Project>
