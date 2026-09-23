@@ -54,30 +54,33 @@ module TableLayoutPolicy =
     let private defaultCellStyle stylesheet cell =
         cell.Style |> Option.defaultValue stylesheet.TableCell
 
+    /// Grow a cell to `rowHeight`, distributing the extra space by its vertical alignment.
+    let alignCellToHeight (rowHeight: float<pt>) (cellBox: Box) =
+        match cellBox with
+        | Box.Cell (content, bg, bt, br, bb, bl, pl, pr, verticalAlign) ->
+            let contentHeight = Box.height content
+            if contentHeight < rowHeight then
+                match content with
+                | Box.VBox (items, w, _, d) ->
+                    let padding = rowHeight - contentHeight
+                    let topPadding, bottomPadding =
+                        match verticalAlign with
+                        | CellBottom -> padding, 0.0<pt>
+                        | CellMiddle -> padding / 2.0, padding / 2.0
+                        | CellTop -> 0.0<pt>, padding
+                    let paddedItems =
+                        [ if topPadding > 0.0<pt> then VItemGlue (Glue.fixedWidth topPadding)
+                          yield! items
+                          if bottomPadding > 0.0<pt> then VItemGlue (Glue.fixedWidth bottomPadding) ]
+                    let paddedContent = Box.VBox (paddedItems, w, rowHeight, d)
+                    Box.Cell (paddedContent, bg, bt, br, bb, bl, pl, pr, verticalAlign)
+                | _ -> cellBox
+            else cellBox
+        | _ -> cellBox
+
     let private defaultAdjustRowCells cellBoxes =
         let rowHeight = cellBoxes |> List.map Box.height |> List.fold max 0.0<pt>
-        cellBoxes |> List.map (fun cellBox ->
-            match cellBox with
-            | Box.Cell (content, bg, bt, br, bb, bl, pl, pr, verticalAlign) ->
-                let contentHeight = Box.height content
-                if contentHeight < rowHeight then
-                    match content with
-                    | Box.VBox (items, w, _, d) ->
-                        let padding = rowHeight - contentHeight
-                        let topPadding, bottomPadding =
-                            match verticalAlign with
-                            | CellBottom -> padding, 0.0<pt>
-                            | CellMiddle -> padding / 2.0, padding / 2.0
-                            | CellTop -> 0.0<pt>, padding
-                        let paddedItems =
-                            [ if topPadding > 0.0<pt> then VItemGlue (Glue.fixedWidth topPadding)
-                              yield! items
-                              if bottomPadding > 0.0<pt> then VItemGlue (Glue.fixedWidth bottomPadding) ]
-                        let paddedContent = Box.VBox (paddedItems, w, rowHeight, d)
-                        Box.Cell (paddedContent, bg, bt, br, bb, bl, pl, pr, verticalAlign)
-                    | _ -> cellBox
-                else cellBox
-            | _ -> cellBox)
+        cellBoxes |> List.map (alignCellToHeight rowHeight)
 
     let defaults = {
         ResolveColumns = defaultResolveColumns
@@ -746,7 +749,9 @@ module Layout =
                                 colIdx <- colIdx + 1
 
                     let cellBoxes = rowItems |> List.choose (function HItemBox (Box.Kern _) -> None | HItemBox box -> Some box | _ -> None)
-                    let adjustedCells = tablePolicy.AdjustRowCells cellBoxes
+                    // The policy aligns cells to the tallest cell; a row MinHeight can
+                    // make the row taller still, so align to the planned height too.
+                    let adjustedCells = tablePolicy.AdjustRowCells cellBoxes |> List.map (TableLayoutPolicy.alignCellToHeight rowHeight)
                     let mutable adjustedIndex = 0
                     let items =
                         rowItems
