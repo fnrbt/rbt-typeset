@@ -14,7 +14,31 @@ let private labelsScript =
     File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "labels.lua"))
 
 let private render (node: Node) = Convert.render Convert.defaultOptions node
-let private run (script: string) = render (TypesetLua.evaluate script)
+/// Templates are plain Lua modules; tests load them through a `module(name)` global,
+/// the same shape the RedBat REPL provides.
+let private templatesDir =
+    let rec up (dir: DirectoryInfo) =
+        if isNull dir then failwith "templates directory not found"
+        elif Directory.Exists(Path.Combine(dir.FullName, "templates")) then Path.Combine(dir.FullName, "templates")
+        else up dir.Parent
+    up (DirectoryInfo AppContext.BaseDirectory)
+
+let private withModules (state: Rbt.Lua.Lua) =
+    let cache = Collections.Generic.Dictionary<string, Rbt.Lua.Value>()
+    state.SetGlobal(
+        "module",
+        Rbt.Lua.Host.make state.Interp "module" (Rbt.Lua.Host.lua {
+            let! name = Rbt.Lua.Host.str
+            match cache.TryGetValue name with
+            | true, loaded -> return loaded
+            | _ ->
+                let source = File.ReadAllText(Path.Combine(templatesDir, name + ".lua"))
+                let loaded = state.DoString(source, "=" + name).[0]
+                cache[name] <- loaded
+                return loaded }))
+
+let private evaluate (script: string) = TypesetLua.evaluateWith withModules script
+let private run (script: string) = render (evaluate script)
 
 let private withOutline (outline: bool) (script: string) =
     (if outline then "OUTLINE = true\n" else "OUTLINE = false\n") + script
@@ -96,7 +120,7 @@ let private tests : (string * (unit -> unit)) list = [
     "skip and copies fill later positions and spill to a second sheet", fun () ->
         let script = """
             local T = typeset
-            return T.label_sheet { stock = "5160", skip = 29, copies = 2, items = { "Solo Name\n1 Main St" } }
+            return module("labels").sheet { stock = "5160", skip = 29, copies = 2, items = { "Solo Name\n1 Main St" } }
         """
         let result = run script
         assertTrue $"expected 2 pages, got {result.PageCount}" (result.PageCount = 2)
@@ -108,7 +132,7 @@ let private tests : (string * (unit -> unit)) list = [
 
     "unknown stock lists known stocks", fun () ->
         try
-            run """return typeset.label_sheet { stock = "Avery 9999", items = {} }""" |> ignore
+            run """return module("labels").sheet { stock = "Avery 9999", items = {} }""" |> ignore
             failwith "expected failure"
         with ex ->
             assertTrue $"unexpected message: {ex.Message}" (ex.Message.Contains "unknown label stock" && ex.Message.Contains "avery48860")
@@ -123,7 +147,7 @@ let private tests : (string * (unit -> unit)) list = [
             assertTrue $"unexpected message {message}" (message.Contains "algn")
 
     "sexp round-trips and renders the same layout", fun () ->
-        let node = TypesetLua.evaluate (withOutline true labelsScript)
+        let node = evaluate (withOutline true labelsScript)
         let text = Sexp.print node
         let reparsed = Sexp.parse text
         assertTrue "parse(print(node)) should equal node" (reparsed = node)
@@ -152,7 +176,7 @@ let private tests : (string * (unit -> unit)) list = [
             assertTrue $"unexpected location {path}: {message}" (path = "line 3" && message.Contains "oops")
 
     "lua can parse, edit, and print a stored document", fun () ->
-        let stored = Sexp.print (TypesetLua.evaluate "return typeset.doc { typeset.p 'first' }")
+        let stored = Sexp.print (evaluate "return typeset.doc { typeset.p 'first' }")
         let script = $"""
             local T = typeset
             local doc = T.parse [[{stored}]]
@@ -160,10 +184,10 @@ let private tests : (string * (unit -> unit)) list = [
             doc.title = "Edited"
             return doc
         """
-        let edited = TypesetLua.evaluate script
+        let edited = evaluate script
         let text = Sexp.print edited
         assertTrue $"unexpected edit result: {text}" (text = "(doc :title Edited (p \"first\") (p (span :bold true \"second\")))\n")
-        let printed = TypesetLua.evaluate $"return typeset.parse(typeset.print(typeset.parse [[{text}]]))"
+        let printed = evaluate $"return typeset.parse(typeset.print(typeset.parse [[{text}]]))"
         assertTrue "print/parse inside Lua should round-trip" (printed = edited)
 
     "general document builders render", fun () ->
@@ -194,7 +218,7 @@ let main argv =
         Directory.CreateDirectory dir |> ignore
         for name, outline in [ "labels-48860", false; "labels-48860-outline", true ] do
             let pdfPath = Path.Combine(dir, name + ".pdf")
-            let node = TypesetLua.evaluate (withOutline outline labelsScript)
+            let node = evaluate (withOutline outline labelsScript)
             File.WriteAllText(Path.Combine(dir, name + ".tyset"), Sexp.print node)
             File.WriteAllBytes(pdfPath, (render node).Pdf)
             tool "pdftoppm" $"-png -r 100 -singlefile \"{pdfPath}\" \"{Path.Combine(dir, name)}\"" |> ignore
