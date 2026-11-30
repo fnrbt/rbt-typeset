@@ -140,6 +140,8 @@ local function nice_step(span, target)
   return 10 * mag
 end
 
+-- TODO: Lua cannot measure text, so legend and axis spacing estimate 0.55em per byte.
+-- Measure instead if labels get a layout-time width (e.g. a legend node in the engine).
 local function text_width(s, size) return #s * size * 0.55 end
 
 function T.chart(c)
