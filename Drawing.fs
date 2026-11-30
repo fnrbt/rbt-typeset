@@ -5,88 +5,6 @@ open Rbt.Typeset
 open Rbt.Typeset.Boxes
 open Rbt.Typeset.Shaping
 
-type Point = {
-    X: float<pt>
-    Y: float<pt>
-}
-
-type Rect = {
-    X: float<pt>
-    Y: float<pt>
-    Width: float<pt>
-    Height: float<pt>
-}
-
-type LineCap =
-    | Butt
-    | Round
-    | Square
-
-type LineJoin =
-    | Miter
-    | RoundJoin
-    | Bevel
-
-type FillRule =
-    | NonZero
-    | EvenOdd
-
-type StrokeStyle = {
-    Color: Color
-    Width: float<pt>
-    Cap: LineCap
-    Join: LineJoin
-    MiterLimit: float
-    Dash: float<pt> list
-    DashOffset: float<pt>
-}
-
-module StrokeStyle =
-    let create color width = {
-        Color = color
-        Width = width
-        Cap = Butt
-        Join = Miter
-        MiterLimit = 10.0
-        Dash = []
-        DashOffset = 0.0<pt>
-    }
-
-type PathSegment =
-    | MoveTo of Point
-    | LineTo of Point
-    | CubicTo of control1: Point * control2: Point * point: Point
-    | ClosePath
-
-type Transform = {
-    A: float
-    B: float
-    C: float
-    D: float
-    E: float<pt>
-    F: float<pt>
-}
-
-type DrawCommand =
-    | DrawText of run: ShapedRun * style: InlineStyle * x: float<pt> * baseline: float<pt>
-    | FillRect of color: Color * rect: Rect
-    | StrokeRect of style: StrokeStyle * rect: Rect
-    | FillPath of color: Color * fillRule: FillRule * path: PathSegment list
-    | StrokePath of style: StrokeStyle * path: PathSegment list
-    | DrawImage of name: string * rect: Rect
-    | DrawCroppedImage of name: string * crop: ImageCrop * rect: Rect
-    | SaveState
-    | RestoreState
-    | Transform of Transform
-
-module Draw =
-    let point x y = { X = x; Y = y }
-    let rect x y width height = { X = x; Y = y; Width = width; Height = height }
-    let fillRect color x y width height = FillRect (color, rect x y width height)
-    let strokeRect style x y width height = StrokeRect (style, rect x y width height)
-    let image name x y width height = DrawImage (name, rect x y width height)
-    let croppedImage name crop x y width height = DrawCroppedImage (name, crop, rect x y width height)
-
 module Pdf =
     open Rbt.Pdf
     open Rbt.Pdf.Draw
@@ -187,6 +105,7 @@ module Pdf =
     let toDrawOps (ctx: Context) (command: DrawCommand) : DrawOp list =
         match command with
         | DrawCommand.DrawText (run, style, x, y) -> textOps ctx run style x y
+        | DrawCommand.DrawLabel label -> invalidOp (sprintf "Drawing label '%s' was not shaped; labels are resolved during layout." label.Text)
         | DrawCommand.FillRect (color, rect) ->
             fillAlpha color @ [
                 DrawOp.SetFillColor (toFsPdfColor color)

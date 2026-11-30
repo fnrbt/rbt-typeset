@@ -216,6 +216,8 @@ module Binary =
         | Drawing.DrawCommand.RestoreState -> Wire.RestoreState
         | Drawing.DrawCommand.Transform transform -> Wire.Transform (int64 (Math.Round(transform.A * 1000000.0)), int64 (Math.Round(transform.B * 1000000.0)), int64 (Math.Round(transform.C * 1000000.0)), int64 (Math.Round(transform.D * 1000000.0)), length transform.E, length transform.F)
         | Drawing.DrawCommand.DrawText _ -> invalidOp "DrawText commands cannot be serialized as deterministic document drawing blocks."
+        // TODO: give labels a wire form when a wire consumer needs labelled drawings.
+        | Drawing.DrawCommand.DrawLabel _ -> invalidOp "DrawLabel commands have no wire form yet."
 
     let private wirePlacementReference = function
         | PlacementReference.Page -> Wire.Page

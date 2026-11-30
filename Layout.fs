@@ -42,8 +42,16 @@ module TableLayoutPolicy =
         if count = 0 then
             []
         else
-            columns |> List.map (fun col ->
-                Dim.resolve contentWidth (contentWidth / float count) col.Width)
+            // Fill columns share what fixed, percent and content columns leave.
+            let resolved =
+                columns |> List.map (fun col ->
+                    match col.Width with
+                    | Fill -> None
+                    | width -> Some (Dim.resolve contentWidth (contentWidth / float count) width))
+            let fills = resolved |> List.filter Option.isNone |> List.length
+            let remaining = contentWidth - (resolved |> List.sumBy (Option.defaultValue 0.0<pt>))
+            let fillWidth = if fills = 0 then 0.0<pt> else max 0.0<pt> (remaining / float fills)
+            resolved |> List.map (Option.defaultValue fillWidth)
 
     let private defaultCellSpan (cell: TableCell) =
         max 1 cell.ColSpan
@@ -355,6 +363,23 @@ module Layout =
         spans
         |> List.collect (spanToHItems shaper baseFont fontSize hyphenate)
 
+    /// Ragged-left and centered lines: the breaker leaves non-justified lines at natural
+    /// width (its fil glue only reaches the first or last line), so shift each line here.
+    let private alignLines (alignment: Alignment) (width: float<pt>) (lines: Box list) =
+        match alignment with
+        | RaggedLeft | Centered ->
+            lines |> List.map (fun line ->
+                match line with
+                | Box.HBox (items, w, h, d) ->
+                    let natural = items |> List.sumBy HItem.width
+                    let slack = width - natural
+                    if slack <= 0.0<pt> then line
+                    else
+                        let shift = if alignment = Centered then slack / 2.0 else slack
+                        Box.HBox (HItemBox (Box.Kern shift) :: items, w, h, d)
+                | other -> other)
+        | _ -> lines
+
     let layoutParagraph (ctx: LayoutContext) (style: ParagraphStyle) (text: string) : VItem list =
         if System.String.IsNullOrWhiteSpace text then blankParagraphItems ctx style
         else
@@ -381,7 +406,7 @@ module Layout =
 
             let breakParams = { ctx.LineBreakParams with LineWidth = effectiveWidth; Alignment = style.Alignment }
             let result = KnuthPlass.breakParagraph breakParams items
-            let lineBoxes = BuildLines.buildLinesWithHanging ctx.HangingPunctuation effectiveWidth result
+            let lineBoxes = BuildLines.buildLinesWithHanging ctx.HangingPunctuation effectiveWidth result |> alignLines style.Alignment effectiveWidth
 
             let lineBoxes =
                 if style.LeftIndent > 0.0<pt> then
@@ -439,7 +464,7 @@ module Layout =
 
             let breakParams = { ctx.LineBreakParams with LineWidth = effectiveWidth; Alignment = style.Alignment }
             let result = KnuthPlass.breakParagraph breakParams items
-            let lineBoxes = BuildLines.buildLinesWithHanging ctx.HangingPunctuation effectiveWidth result
+            let lineBoxes = BuildLines.buildLinesWithHanging ctx.HangingPunctuation effectiveWidth result |> alignLines style.Alignment effectiveWidth
 
             let lineBoxes =
                 if style.LeftIndent > 0.0<pt> then
@@ -482,6 +507,22 @@ module Layout =
             | 2 -> ctx.Stylesheet.Heading2
             | _ -> ctx.Stylesheet.Heading3
         layoutParagraph ctx style text
+
+    /// Content that ends up inside a box (a cell, container, placed block, running content)
+    /// never reaches the page breaker, which is what places a table's header rows. Place
+    /// them inline before each table's first row instead.
+    let inlineTableHeaders (items: VItem list) : VItem list =
+        let mutable previousWasRow = false
+        items |> List.collect (fun item ->
+            match item with
+            | VItemTableRow (row, headers, _) ->
+                let leading = if previousWasRow then [] else headers |> List.map VItemBox
+                previousWasRow <- true
+                leading @ [ VItemBox row ]
+            | VItemGlue _ -> [ item ]
+            | other ->
+                previousWasRow <- false
+                [ other ])
 
     let rec layoutElement (ctx: LayoutContext) (element: Element) : VItem list =
         match element with
@@ -621,6 +662,7 @@ module Layout =
                 let contentItems =
                     cell.Content
                     |> List.collect (layoutElement cellCtx)
+                    |> inlineTableHeaders
 
                 // Build content box
                 let contentHeight =
@@ -874,7 +916,7 @@ module Layout =
             // Layout content with reduced width for padding
             let innerWidth = ctx.ContentWidth - style.Padding.Left - style.Padding.Right
             let innerCtx = LayoutContext.withWidth innerWidth ctx
-            let contentItems = content |> List.collect (layoutElement innerCtx)
+            let contentItems = content |> List.collect (layoutElement innerCtx) |> inlineTableHeaders
             let contentHeight = contentItems |> List.sumBy VItem.height
 
             // Build content VBox
@@ -937,7 +979,7 @@ module Layout =
                 | ContentBox -> ctx.Geometry.MarginTop + positioned.OffsetY
             let y = ctx.Geometry.Height - top - positioned.Height
             let placedCtx = LayoutContext.withWidth positioned.Width ctx
-            let contentItems = positioned.Content |> List.collect (layoutElement placedCtx)
+            let contentItems = positioned.Content |> List.collect (layoutElement placedCtx) |> inlineTableHeaders
             let contentHeight = contentItems |> List.sumBy VItem.height
             let contentBox = Box.VBox (contentItems, positioned.Width, min positioned.Height contentHeight, 0.0<pt>)
             let placed = VItemPlaced (contentBox, x, y, positioned.ZIndex)
@@ -950,7 +992,7 @@ module Layout =
 
         | PlacedBlock (x, y, width, height, content) ->
             let placedCtx = LayoutContext.withWidth width ctx
-            let contentItems = content |> List.collect (layoutElement placedCtx)
+            let contentItems = content |> List.collect (layoutElement placedCtx) |> inlineTableHeaders
             let contentHeight = contentItems |> List.sumBy VItem.height
             let contentBox = Box.VBox (contentItems, width, min height contentHeight, 0.0<pt>)
             [VItemPlaced (contentBox, x, y, None)]
@@ -961,8 +1003,21 @@ module Layout =
             let contentBox = Box.VBox (contentItems, ctx.ContentWidth, contentHeight, 0.0<pt>)
             [VItemPageFootnote contentBox]
 
-        | DrawingBlock _ ->
-            invalidOp "Typeset document drawing blocks are not supported by the flow renderer yet"
+        | DrawingBlock (width, height, commands) ->
+            // A fixed-size block: commands are box-local (origin bottom-left, y up).
+            // Labels are shaped here, where the shaper is.
+            let resolve command =
+                match command with
+                | Drawing.DrawCommand.DrawLabel label ->
+                    let run = ctx.Shaper.Shape label.Text label.FontName label.FontSize
+                    let x =
+                        match label.Anchor with
+                        | Drawing.AnchorStart -> label.X
+                        | Drawing.AnchorMiddle -> label.X - run.TotalAdvance / 2.0
+                        | Drawing.AnchorEnd -> label.X - run.TotalAdvance
+                    Drawing.DrawCommand.DrawText (run, { InlineStyle.none with Color = Some label.Color }, x, label.Baseline)
+                | other -> other
+            [VItemBox (Box.Content (Content.Drawing (commands |> List.map resolve), width, height, 0.0<pt>))]
 
     /// Layout text that wraps around a box
     and layoutWrap (ctx: LayoutContext) (boxElement: Element) (side: WrapSide) (content: Element list) : VItem list =

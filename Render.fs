@@ -198,6 +198,9 @@ module Render =
             | CroppedImage (name, crop) ->
                 // y is already the bottom of the box (after height subtracted by VBox)
                 renderCroppedImage ctx name crop w h x y
+            | Drawing commands ->
+                // y is the bottom of the box (depth 0); commands are box-local.
+                Rbt.Typeset.Drawing.Draw.placed x y commands
 
         | Box.HBox (items, _, _, _) when items |> List.exists (function HItemBox (Box.Cell _) -> true | _ -> false) ->
             // Render table-row cells in phases so shared borders are resolved once per row.
@@ -510,7 +513,7 @@ module PdfBuilder =
         | other -> other
 
     let private runningBox ctx pageNum totalPages content =
-        let items = content |> List.map (materializeElementForPage pageNum totalPages) |> List.collect (Layout.Layout.layoutElement ctx)
+        let items = content |> List.map (materializeElementForPage pageNum totalPages) |> List.collect (Layout.Layout.layoutElement ctx) |> Layout.Layout.inlineTableHeaders
         let height = items |> List.sumBy VItem.height
         Box.VBox (items, ctx.ContentWidth, height, 0.0<pt>)
 
