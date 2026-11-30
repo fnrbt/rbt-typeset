@@ -19,42 +19,6 @@ type Penalty = {
     Flagged: bool
 }
 
-/// Text decoration for inline styling
-type InlineDecoration =
-    | NoDecoration
-    | Underline
-    | Strikethrough
-    | UnderlineStrikethrough
-
-/// Baseline shift for super/subscript
-type InlineBaseline =
-    | NormalBaseline
-    | BaselineShift of float<pt>
-
-/// Inline text styling (color, decoration, etc.)
-type InlineStyle = {
-    Color: Color option
-    Background: Color option
-    Decoration: InlineDecoration
-    UnderlineOffset: float<pt> option
-    UnderlineThickness: float<pt> option
-    StrikethroughOffset: float<pt> option
-    StrikethroughThickness: float<pt> option
-    Baseline: InlineBaseline
-}
-
-module InlineStyle =
-    let none = {
-        Color = None
-        Background = None
-        Decoration = NoDecoration
-        UnderlineOffset = None
-        UnderlineThickness = None
-        StrikethroughOffset = None
-        StrikethroughThickness = None
-        Baseline = NormalBaseline
-    }
-
 /// Content types
 type Content =
     | Text of run: ShapedRun
@@ -62,6 +26,8 @@ type Content =
     | Rule
     | Image of name: string
     | CroppedImage of name: string * crop: ImageCrop
+    /// Vector drawing in box-local PDF coordinates: origin at the box's bottom-left, y up.
+    | Drawing of commands: Rbt.Typeset.Drawing.DrawCommand list
 
 type CellVerticalAlign =
     | CellTop

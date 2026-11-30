@@ -385,8 +385,50 @@ module PageBreaker =
                 currentPlaced <- []
                 currentHeight <- 0.0<pt>
 
-        for item in items do
+        // Keep-with-next: a +infinity penalty binds the boxes before it (a heading's lines,
+        // past its space-after glue) to the first box after it. The breaker is greedy, so it
+        // looks ahead: at the group's first item it breaks early if the group won't fit.
+        let itemsArr = items |> List.toArray
+        let keepGroups = System.Collections.Generic.Dictionary<int, float<pt>>()
+        let isGlue i = match itemsArr.[i] with VItemGlue _ -> true | _ -> false
+        let isBox i = match itemsArr.[i] with VItemBox _ -> true | _ -> false
+        for k in 0 .. itemsArr.Length - 1 do
+            match itemsArr.[k] with
+            | VItemPenalty p when System.Double.IsPositiveInfinity p.Value ->
+                let mutable last = k - 1
+                while last >= 0 && isGlue last do last <- last - 1
+                let mutable start = last
+                while start >= 1 && isBox (start - 1) do start <- start - 1
+                let mutable next = k + 1
+                while next < itemsArr.Length
+                      && (match itemsArr.[next] with
+                          | VItemGlue _ -> true
+                          | VItemPenalty q -> q.Value > -infinity
+                          | _ -> false) do
+                    next <- next + 1
+                let followedByBox =
+                    next < itemsArr.Length && (match itemsArr.[next] with VItemBox _ | VItemTableRow _ -> true | _ -> false)
+                if last >= 0 && isBox last && followedByBox then
+                    let height = [ start .. next ] |> List.sumBy (fun i -> VItem.height itemsArr.[i])
+                    match keepGroups.TryGetValue start with
+                    | true, existing when existing >= height -> ()
+                    | _ -> keepGroups[start] <- height
+            | _ -> ()
+
+        for index in 0 .. itemsArr.Length - 1 do
+            let item = itemsArr.[index]
             let itemHeight = VItem.height item
+
+            match keepGroups.TryGetValue index with
+            | true, groupHeight when not currentPageItems.IsEmpty
+                                     && currentHeight + groupHeight > effectiveTargetHeight ()
+                                     && groupHeight <= baseTargetHeight ->
+                match currentPageItems |> List.tryHead with
+                | Some (VItemTableRow (_, headers, _)) when not headers.IsEmpty -> pendingTableHeaders <- headers
+                | _ -> pendingTableHeaders <- []
+                lastItemWasTableRow <- false
+                finishPage false
+            | _ -> ()
 
             let forcedBreak =
                 match item with

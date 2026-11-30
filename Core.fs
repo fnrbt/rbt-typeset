@@ -325,6 +325,7 @@ module Render =
             | Rbt.Typeset.Boxes.Rule -> [Draw.fillRect Colors.black x y width height]
             | Rbt.Typeset.Boxes.Image name -> [Draw.image name x y width height]
             | Rbt.Typeset.Boxes.CroppedImage (name, crop) -> [Draw.croppedImage name crop x y width height]
+            | Rbt.Typeset.Boxes.Drawing commands -> Draw.placed x y commands
 
         | Box.HBox (items, _, _, _) when items |> List.exists (function HItemBox (Box.Cell _) -> true | _ -> false) ->
             let stroke (border: BorderStyle) : Rbt.Typeset.BorderGrid.Stroke =

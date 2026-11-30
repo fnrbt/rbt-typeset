@@ -23,7 +23,7 @@ let private templatesDir =
         else up dir.Parent
     up (DirectoryInfo AppContext.BaseDirectory)
 
-let private withModules (state: Rbt.Lua.Lua) =
+let private withModulesFrom (dirs: string list) (state: Rbt.Lua.Lua) =
     let cache = Collections.Generic.Dictionary<string, Rbt.Lua.Value>()
     state.SetGlobal(
         "module",
@@ -32,11 +32,15 @@ let private withModules (state: Rbt.Lua.Lua) =
             match cache.TryGetValue name with
             | true, loaded -> return loaded
             | _ ->
-                let source = File.ReadAllText(Path.Combine(templatesDir, name + ".lua"))
+                let path =
+                    dirs |> List.map (fun dir -> Path.Combine(dir, name + ".lua")) |> List.tryFind File.Exists
+                    |> Option.defaultWith (fun () -> failwith $"module {name} not found")
+                let source = File.ReadAllText path
                 let loaded = state.DoString(source, "=" + name).[0]
                 cache[name] <- loaded
                 return loaded }))
 
+let private withModules = withModulesFrom [ templatesDir ]
 let private evaluate (script: string) = TypesetLua.evaluateWith withModules script
 let private run (script: string) = render (evaluate script)
 
@@ -90,6 +94,40 @@ let private assertInside (label: int) (word: string) (x0, y0, x1, y1) =
     assertTrue
         $"'{word}' at ({x0:F1},{y0:F1})-({x1:F1},{y1:F1}) is outside label {label} ({lx0},{ly0})-({lx1},{ly1})"
         (x0 >= lx0 && x1 <= lx1 && y0 >= ly0 && y1 <= ly1)
+
+let private reportScript =
+    File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "report.lua"))
+
+/// A solid-colour RGB PNG, built here so the tests need no image files.
+let private png (width: int) (height: int) (r: byte, g: byte, b: byte) =
+    let crcTable =
+        Array.init 256 (fun n ->
+            let mutable c = uint32 n
+            for _ in 1 .. 8 do c <- if c &&& 1u <> 0u then 0xEDB88320u ^^^ (c >>> 1) else c >>> 1
+            c)
+    let crc (data: byte[]) =
+        let mutable c = 0xFFFFFFFFu
+        for x in data do c <- crcTable.[int ((c ^^^ uint32 x) &&& 0xFFu)] ^^^ (c >>> 8)
+        c ^^^ 0xFFFFFFFFu
+    let be (v: uint32) = [| byte (v >>> 24); byte (v >>> 16); byte (v >>> 8); byte v |]
+    let chunk (kind: string) (data: byte[]) =
+        let body = Array.append (Text.Encoding.ASCII.GetBytes kind) data
+        Array.concat [ be (uint32 data.Length); body; be (crc body) ]
+    let raw = [| for _ in 1 .. height do yield 0uy; for _ in 1 .. width do yield! [| r; g; b |] |]
+    use compressed = new MemoryStream()
+    (use z = new Compression.ZLibStream(compressed, Compression.CompressionLevel.Optimal, true) in z.Write(raw, 0, raw.Length))
+    Array.concat [
+        [| 0x89uy; 0x50uy; 0x4Euy; 0x47uy; 0x0Duy; 0x0Auy; 0x1Auy; 0x0Auy |]
+        chunk "IHDR" (Array.concat [ be (uint32 width); be (uint32 height); [| 8uy; 2uy; 0uy; 0uy; 0uy |] ])
+        chunk "IDAT" (compressed.ToArray())
+        chunk "IEND" [||] ]
+
+let private logo = png 80 24 (70uy, 137uy, 23uy)
+let private renderWithLogo (node: Node) = Convert.render { Convert.defaultOptions with Images = Map.ofList [ "logo", logo ] } node
+
+/// Text of one page (1-based).
+let private pageText (pdf: byte[]) (page: int) =
+    withPdf pdf (fun path -> tool "pdftotext" $"-layout -f {page} -l {page} \"{path}\" -")
 
 let private tests : (string * (unit -> unit)) list = [
     "labels render one sheet with every address", fun () ->
@@ -208,6 +246,96 @@ let private tests : (string * (unit -> unit)) list = [
         let text = words result.Pdf |> List.map fst |> String.concat " "
         for expected in [ "Quarterly"; "18%"; "renewals"; "upsell."; "unaudited."; "two" ] do
             assertTrue $"missing '{expected}' in: {text}" (text.Contains expected)
+
+    "report: running header and footer with page X of Y", fun () ->
+        let result = renderWithLogo (evaluate reportScript)
+        assertTrue $"expected at least 2 pages, got {result.PageCount}" (result.PageCount >= 2)
+        for page in 1 .. result.PageCount do
+            let text = pageText result.Pdf page
+            assertTrue $"page {page} lacks its footer: {text}" (text.Contains $"Page {page} of {result.PageCount}")
+            assertTrue $"page {page} lacks its header" (text.Contains "Acme Corp")
+
+    "report: the logo is embedded once", fun () ->
+        let result = renderWithLogo (evaluate reportScript)
+        let listing = withPdf result.Pdf (fun path -> tool "pdfimages" $"-list \"{path}\"")
+        let images = listing.Split('\n') |> Array.filter (fun l -> l.Contains "image") |> Array.length
+        assertTrue $"expected the logo on every page ({result.PageCount}), got {images}:\n{listing}" (images = result.PageCount)
+
+    "report: table header repeats and numbers align right", fun () ->
+        let result = renderWithLogo (evaluate reportScript)
+        let last = pageText result.Pdf result.PageCount
+        assertTrue $"the detail header should repeat on the last page: {last}" (last.Contains "Period" && last.Contains "Revenue")
+        assertTrue "total row missing" (last.Contains "Total")
+        // The Net column is right-aligned: every signed amount ends at the content box's
+        // right edge (612 - 54 = 558, less the 4pt cell padding).
+        let ends =
+            words result.Pdf
+            |> List.filter (fun (w: string, _) -> Regex.IsMatch(w, @"^(\+[\d,]+|\([\d,]+\))$"))
+            |> List.map (fun (_, (_, _, x1, _)) -> x1)
+        assertTrue "no signed amounts found" (ends.Length > 10)
+        let spread = List.max ends - List.min ends
+        assertTrue $"signed amounts end between {List.min ends:F1} and {List.max ends:F1}" (spread < 1.0 && List.max ends > 550.0)
+
+    "report: charts draw labels and nested tables keep headers", fun () ->
+        let result = renderWithLogo (evaluate reportScript)
+        let first = pageText result.Pdf 1
+        for expected in [ "Q1"; "Q8"; "Revenue"; "Cost"; "Gamma"; "Item"; "Value" ] do
+            assertTrue $"missing '{expected}' on page 1" (first.Contains expected)
+        assertTrue "value labels missing" (first.Contains "k)" || first.Contains "+")
+
+    "report: sexp round-trips tables, images, drawings and page fields", fun () ->
+        let node = evaluate reportScript
+        let text = Sexp.print node
+        let reparsed = Sexp.parse text
+        assertTrue "parse(print(node)) should equal node" (reparsed = node)
+        for expected in [ "(table"; "(row"; "(cell"; "(image"; "(drawing"; "(rect"; "(label"; "(header"; "(footer"; "(pagenumber)"; "(pagecount)" ] do
+            assertTrue $"sexp lacks {expected}" (text.Contains expected)
+        assertTrue "layouts differ between script and sexp" (words (renderWithLogo node).Pdf = words (renderWithLogo reparsed).Pdf)
+
+    "image data renders without a host", fun () ->
+        let data = System.Convert.ToBase64String(png 10 10 (200uy, 0uy, 0uy))
+        let result = render (evaluate $"return typeset.doc{{ typeset.image{{ data = \"{data}\", w = 50 }}, typeset.p \"after\" }}")
+        let listing = withPdf result.Pdf (fun path -> tool "pdfimages" $"-list \"{path}\"")
+        assertTrue $"image missing:\n{listing}" (listing.Contains "image")
+
+    "missing image src names the src", fun () ->
+        try
+            render (evaluate "return typeset.doc{ typeset.image{ src = \"nope\", w = 10 } }") |> ignore
+            failwith "expected failure"
+        with MarkupError (path, message) ->
+            assertTrue $"unexpected: {path}: {message}" (message.Contains "nope" && path.Contains "image")
+
+    "misspelled cell attribute reports its path", fun () ->
+        try
+            render (evaluate "return typeset.doc{ typeset.table{ typeset.row{ typeset.cell{ colour = \"red\", \"x\" } } } }") |> ignore
+            failwith "expected failure"
+        with MarkupError (path, message) ->
+            assertTrue $"unexpected: {path}: {message}" (path.Contains "row" && path.Contains "cell" && message.Contains "colour")
+
+    "a heading stays with the block after it", fun () ->
+        let script = """
+            local T = typeset
+            local body = {}
+            for i = 1, 40 do body[#body + 1] = T.p("Filler line " .. i) end
+            body[#body + 1] = T.h2 "Kept heading"
+            body[#body + 1] = T.drawing{ w = 200, h = 200, T.rect{ x = 0, y = 0, w = 200, h = 200, fill = "#ccc" },
+                                         T.label{ x = 10, y = 20, "Inside" } }
+            return T.doc(body)
+        """
+        let result = render (evaluate script)
+        let pageOf (word: string) = [ 1 .. result.PageCount ] |> List.find (fun p -> (pageText result.Pdf p).Contains word)
+        assertTrue "heading and drawing split across pages" (pageOf "Kept" = pageOf "Inside")
+
+    "fmt formats money, percents and thousands", fun () ->
+        let script = """
+            local f = typeset.fmt
+            return typeset.doc{ typeset.p(table.concat({
+              f(-22304, {negative = "parens"}), f(2481, {plus = true}), f(1234.5, {decimals = 2}),
+              f(-9165, {compact = true}), f(267, {unit = "k", decimals = 1}), f(211549.4, {}), f(211549.4999999999, {}),
+              f(91.6, {suffix = "%"}), f(-0.2, {}) }, " ")) }
+        """
+        let text = words (render (evaluate script)).Pdf |> List.map fst |> String.concat " "
+        assertTrue $"unexpected: {text}" (text = "(22,304) +2,481 1,234.50 -9.2k 0.3k 211,549 211,550 92% 0")
 ]
 
 [<EntryPoint>]
@@ -223,6 +351,24 @@ let main argv =
             File.WriteAllBytes(pdfPath, (render node).Pdf)
             tool "pdftoppm" $"-png -r 100 -singlefile \"{pdfPath}\" \"{Path.Combine(dir, name)}\"" |> ignore
             printfn "wrote %s" pdfPath
+        0
+    // `--render script.lua out.pdf [src=path ...]` renders one script (images by src name)
+    // and writes the .tyset and page PNGs beside the PDF.
+    | args when args.Length >= 3 && args.[0] = "--render" ->
+        let images =
+            args.[3..] |> Array.map (fun pair ->
+                let i = pair.IndexOf '='
+                pair.Substring(0, i), File.ReadAllBytes(pair.Substring(i + 1))) |> Map.ofArray
+        // module(name) also finds modules beside the script (its data, for example).
+        let scriptDir = Path.GetDirectoryName(Path.GetFullPath args.[1])
+        let node = TypesetLua.evaluateWith (withModulesFrom [ scriptDir; templatesDir ]) (File.ReadAllText args.[1])
+        let pdfPath = Path.GetFullPath args.[2]
+        let stem = Path.Combine(Path.GetDirectoryName pdfPath, Path.GetFileNameWithoutExtension pdfPath)
+        let result = Convert.render { Convert.defaultOptions with Images = images } node
+        File.WriteAllText(stem + ".tyset", Sexp.print node)
+        File.WriteAllBytes(pdfPath, result.Pdf)
+        tool "pdftoppm" $"-png -r 100 \"{pdfPath}\" \"{stem}-pg\"" |> ignore
+        printfn "wrote %s (%d pages)" pdfPath result.PageCount
         0
     | _ ->
         let mutable failures = 0
